@@ -433,3 +433,24 @@ input:focus-visible + .tick { outline: 2px solid var(--stamp); outline-offset: 3
 .crit output.unset { font: italic 1rem var(--serif); color: var(--paper-danger); }
 .crit input[type='range'] { background: none; border: 0; padding: 0; min-height: 44px; accent-color: var(--stamp); }
 .crit output.unset + input { opacity: 0.5; }
+
+/* --- espada kayıt paneli --- */
+.espada .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 12px; align-items: end; margin-bottom: 20px; }
+.espada .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; margin-bottom: 24px; }
+.espada .card { min-width: 0; background: rgb(23 27 38 / 0.8); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+.espada .card b { display: block; font: 700 2rem/1.1 var(--sans); }
+.espada .card ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 0.9rem; }
+.espada .card li { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.espada .card li .link { min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-right: auto; }
+.espada .scroll { overflow-x: auto; margin-bottom: 16px; }
+.espada table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.espada th, .espada td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.espada th { color: var(--muted); font-weight: 600; }
+.espada td.ua { max-width: 220px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.espada .link { background: none; border: 0; padding: 0; font: inherit; color: var(--c1); cursor: pointer; text-decoration: underline; }
+.espada .btn.sm { min-height: 32px; padding: 0 10px; font-size: 0.85rem; }
+.espada .k { padding: 2px 9px; border-radius: 999px; font-size: 0.8rem; border: 1px solid var(--c); color: var(--c); }
+.espada .k.join { --c: var(--c4); }
+.espada .k.admin { --c: var(--c1); }
+.espada .k.sec { --c: var(--c2); }
+.espada .actions { margin-bottom: 28px; }
