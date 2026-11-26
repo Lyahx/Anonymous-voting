@@ -49,7 +49,7 @@ export default function AdminRoom() {
 
   if (!data) return <main className="admin">{error ? <p className="error" role="alert">{error}</p> : <p className="muted">Yükleniyor…</p>}</main>;
 
-  const { room, voters, polls, publicUrl } = data;
+  const { room, voters, online, polls, publicUrl } = data;
   const base = publicUrl || location.origin;
   const joinUrl = `${base}/r/${room.code}`;
   const local = /localhost|127\.0\.0\.1/.test(base);
@@ -75,7 +75,7 @@ export default function AdminRoom() {
           <p className="muted">Katılım adresi</p>
           <p className="join-url">{joinUrl}</p>
           <p className="code-row">Oda kodu <CodeTiles code={room.code} className="sm" /></p>
-          <p>{voters}{room.max_voters ? ` / ${room.max_voters}` : ''} katılımcı bağlandı.</p>
+          <p>{online} bağlı · {voters}{room.max_voters ? ` / ${room.max_voters}` : ''} katıldı</p>
           <form onSubmit={setMax} className="inline-form">
             <label>
               Max katılımcı (boş = sınırsız)
