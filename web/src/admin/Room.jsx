@@ -4,6 +4,8 @@ import { QRCodeSVG } from 'qrcode.react';
 import { api, TYPES, useLive } from '../api.js';
 import Results from '../Results.jsx';
 import { CodeTiles, KineticText, swatch } from '../fx.jsx';
+import PollForm from './PollForm.jsx';
+import CriteriaEditor, { toCriteria } from './CriteriaEditor.jsx';
 
 const STATUS = { draft: 'Henüz açılmadı', open: 'Açık', closed: 'Kapalı', revealed: 'Birinci projeksiyonda' };
 const TEAM_STATUS = { draft: 'Sırada', open: 'Oylanıyor', closed: 'Bitti' };
@@ -13,7 +15,9 @@ export default function AdminRoom() {
   const { id } = useParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [form, setForm] = useState({ type: 'single', question: '', options: '', max_n: 2 });
+  const [notice, setNotice] = useState('');
+  const [edit, setEdit] = useState(null); // 'title' | 'criteria' | poll id
+  const [criteria, setCriteria] = useState([]);
 
   const load = useCallback(
     () => api(`/admin/rooms/${id}`).then(setData).catch((e) => setError(e.message)),
@@ -32,20 +36,25 @@ export default function AdminRoom() {
     if (confirm(`"${poll.question}" ${poll.type === 'team' ? 'takımı' : 'sorusu'} ve oyları silinsin mi?`)) run(api(`/admin/polls/${poll.id}`, { method: 'DELETE' }));
   };
 
-  const add = async (e) => {
-    e.preventDefault();
-    setError('');
-    const options = form.options.split('\n').map((s) => s.trim()).filter(Boolean);
-    const max_n = form.type === 'rating' ? Number(form.max_n) || 5 : Number(form.max_n);
-    const body = data.room.kind === 'hackathon' ? { question: form.question } : { type: form.type, question: form.question, options, max_n };
-    try {
-      await api(`/admin/rooms/${id}/polls`, { method: 'POST', body });
-      setForm((f) => ({ ...f, question: '', options: '' }));
-      load();
-    } catch (err) {
-      setError(err.message);
-    }
+  // false: PollForm girdiyi korusun
+  const save = (p) => {
+    setError(''); setNotice('');
+    return p.then(() => { setEdit(null); load(); }, (e) => { setError(e.message); return false; });
   };
+  const saveTemplate = () => {
+    setError(''); setNotice('');
+    api(`/admin/rooms/${id}/template`, { method: 'POST' }).then(() => setNotice('Şablon kaydedildi.'), (e) => setError(e.message));
+  };
+  const add = (body) => save(api(`/admin/rooms/${id}/polls`, { method: 'POST', body }));
+  const patchRoom = (body) => save(api(`/admin/rooms/${id}`, { method: 'PATCH', body }));
+  const saveTitle = (e) => {
+    e.preventDefault();
+    patchRoom({ title: new FormData(e.target).get('title') });
+  };
+  const editForm = (p) => (
+    <PollForm kind={data.room.kind} initial={p} submitLabel="Kaydet" onCancel={() => setEdit(null)}
+      onSubmit={(body) => save(api(`/admin/polls/${p.id}`, { method: 'PATCH', body }))} />
+  );
 
   if (!data) return <main className="admin">{error ? <p className="error" role="alert">{error}</p> : <p className="muted">Yükleniyor…</p>}</main>;
 
@@ -60,9 +69,17 @@ export default function AdminRoom() {
       <header className="bar">
         <div>
           <Link to="/admin" className="muted">Tüm odalar</Link>
-          <KineticText text={room.title} />
+          {edit === 'title'
+            ? <form onSubmit={saveTitle} className="inline-form">
+                <label className="grow">Oda adı<input name="title" defaultValue={room.title} maxLength={100} autoFocus /></label>
+                <button className="btn">Kaydet</button>
+                <button type="button" className="btn ghost" onClick={() => setEdit(null)}>İptal</button>
+              </form>
+            : <KineticText text={room.title} />}
         </div>
         <div className="actions">
+          {edit !== 'title' && <button className="btn ghost" onClick={() => setEdit('title')}>Adı düzenle</button>}
+          <button className="btn ghost" onClick={saveTemplate}>Şablon olarak kaydet</button>
           {hack && <button className="btn" onClick={() => run(api(`/admin/rooms/${id}/next`, { method: 'POST' }))}>Sonraki takım</button>}
           <Link className="btn" to={`/admin/rooms/${id}/projector`} target="_blank">Projeksiyon modu</Link>
           <a className="btn ghost" href={`/api/admin/rooms/${id}/export.csv`}>CSV indir</a>
@@ -93,14 +110,25 @@ export default function AdminRoom() {
         </p>
       )}
       {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="notice" role="status">{notice}</p>}
 
       {hack ? <>
-        <p className="muted">Kriterler: {room.criteria.map((c) => `${c.name} ${c.min}–${c.max}${c.step !== 1 ? ` (${c.step})` : ''}`).join(' · ')}</p>
+        {edit === 'criteria'
+          ? <form onSubmit={(e) => { e.preventDefault(); patchRoom({ criteria: toCriteria(criteria) }); }} className="inline-form">
+              <CriteriaEditor value={criteria} onChange={setCriteria} />
+              <button className="btn">Kaydet</button>
+              <button type="button" className="btn ghost" onClick={() => setEdit(null)}>İptal</button>
+            </form>
+          : <p className="muted">
+              Kriterler: {room.criteria.map((c) => `${c.name} ${c.min}–${c.max}${c.step !== 1 ? ` (${c.step})` : ''}`).join(' · ')}
+              {polls.every((p) => p.result.total === 0) && <> <button className="btn ghost" onClick={() => { setCriteria(room.criteria); setEdit('criteria'); }}>Kriterleri düzenle</button></>}
+            </p>}
 
         <h2>Takımlar</h2>
         {polls.length === 0 && <p className="muted">Takım yok. Aşağıdan ekle, sonra “Sonraki takım” ile sırayla aç.</p>}
         {polls.map((p, i) => (
           <article key={p.id} className={`poll ${p.status}`} style={{ '--c': swatch(i) }}>
+            {edit === p.id ? editForm(p) : <>
             <header>
               <div className="grow">
                 <h3>{p.question}</h3>
@@ -116,8 +144,10 @@ export default function AdminRoom() {
               {p.status === 'open'
                 ? <button className="btn" onClick={() => setStatus(p, 'closed')}>Kapat</button>
                 : <button className="btn" onClick={() => setStatus(p, 'open')}>Oylamayı aç</button>}
+              {p.result.total === 0 && <button className="btn ghost" onClick={() => setEdit(p.id)}>Düzenle</button>}
               <button className="btn ghost danger" onClick={() => remove(p)}>Sil</button>
             </footer>
+            </>}
           </article>
         ))}
 
@@ -130,18 +160,13 @@ export default function AdminRoom() {
         </ol>
 
         <h2>Takım ekle</h2>
-        <form onSubmit={add} className="inline-form add-form">
-          <label className="grow">
-            Takım adı
-            <input value={form.question} onChange={(e) => setForm({ ...form, question: e.target.value })} maxLength={100} />
-          </label>
-          <button className="btn" disabled={!form.question.trim()}>Takımı ekle</button>
-        </form>
+        <PollForm kind="hackathon" submitLabel="Takımı ekle" onSubmit={add} />
       </> : <>
       <h2>Sorular</h2>
       {polls.length === 0 && <p className="muted">Soru yok. Aşağıdan ekle, sonra “Oylamayı başlat” ile aç.</p>}
       {polls.map((p, i) => (
         <article key={p.id} className={`poll ${p.status}`} style={{ '--c': swatch(i) }}>
+          {edit === p.id ? editForm(p) : <>
           <header>
             <div className="grow">
               <h3>{p.question}</h3>
@@ -158,46 +183,15 @@ export default function AdminRoom() {
               <button className="btn" disabled={p.result.total === 0} onClick={() => setStatus(p, 'revealed')}>Birinciyi göster</button>
             )}
             {p.status === 'revealed' && <button className="btn ghost" onClick={() => setStatus(p, 'closed')}>Gizle</button>}
+            {p.result.total === 0 && <button className="btn ghost" onClick={() => setEdit(p.id)}>Düzenle</button>}
             <button className="btn ghost danger" onClick={() => remove(p)}>Sil</button>
           </footer>
+          </>}
         </article>
       ))}
 
       <h2>Soru ekle</h2>
-      <form onSubmit={add} className="stack add-form">
-        <label>
-          Soru tipi
-          <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value, max_n: e.target.value === 'rating' ? 5 : 2 })}>
-            {Object.entries(TYPES).filter(([k]) => k !== 'team').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-        </label>
-        <label>
-          Soru
-          <input value={form.question} onChange={(e) => setForm({ ...form, question: e.target.value })} maxLength={200} />
-        </label>
-        {form.type !== 'rating' && (
-          <label>
-            Seçenekler (her satıra bir tane)
-            <textarea rows={5} value={form.options} onChange={(e) => setForm({ ...form, options: e.target.value })} />
-          </label>
-        )}
-        {form.type === 'multi' && (
-          <label>
-            En fazla kaç seçenek işaretlenebilir
-            <input type="number" min={1} max={12} value={form.max_n} onChange={(e) => setForm({ ...form, max_n: e.target.value })} />
-          </label>
-        )}
-        {form.type === 'rating' && (
-          <label>
-            Puan ölçeği
-            <select value={form.max_n} onChange={(e) => setForm({ ...form, max_n: e.target.value })}>
-              <option value={5}>1 ile 5</option>
-              <option value={10}>1 ile 10</option>
-            </select>
-          </label>
-        )}
-        <button className="btn" disabled={!form.question.trim()}>Soruyu ekle</button>
-      </form>
+      <PollForm kind="classic" submitLabel="Soruyu ekle" onSubmit={add} />
       </>}
     </main>
   );
