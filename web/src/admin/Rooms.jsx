@@ -42,7 +42,7 @@ export default function Rooms() {
     if (!confirm(`"${t.title}" şablonu kalıcı olarak silinsin mi?`)) return;
     api(`/admin/templates/${t.id}`, { method: 'DELETE' }).then(load, (e) => setError(e.message));
   };
-  const useTemplate = async ({ id }) => {
+  const openFromTemplate = async ({ id }) => {
     setError('');
     setUsing(id);
     try {
@@ -135,7 +135,7 @@ export default function Rooms() {
               <strong>{t.title}</strong>
               <span className="muted">{t.kind === 'hackathon' ? 'Hackathon' : 'Klasik'}, {t.polls} {t.kind === 'hackathon' ? 'takım' : 'soru'}</span>
             </div>
-            <button className="btn" disabled={using != null} onClick={() => useTemplate(t)}>Kullan</button>
+            <button className="btn" disabled={using != null} onClick={() => openFromTemplate(t)}>Kullan</button>
             <Link className="btn ghost" to={`/admin/templates/${t.id}`}>Düzenle</Link>
             <button className="btn ghost danger" onClick={() => removeTemplate(t)}>Sil</button>
           </li>
