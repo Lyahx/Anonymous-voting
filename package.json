@@ -6,7 +6,7 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "dev": "ADMIN_PASSWORD=${ADMIN_PASSWORD:-dev} node --watch server/index.js & vite web --host",
+    "dev": "node --watch --env-file-if-exists=.env server/index.js & vite web --host",
     "build": "vite build web",
     "start": "NODE_ENV=production node --env-file-if-exists=.env server/index.js",
     "test": "DB_FILE=:memory: node --test server/*.test.js"
