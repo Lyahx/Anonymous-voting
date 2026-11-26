@@ -29,3 +29,9 @@ Headless Chrome'da denendi. Eksik kalanlar:
 - **Silme:** Oylar geri gelmez, yalnızca kurulum şablon olarak kalır. Çöp kutusu kapsam dışı.
 - **Eşzamanlılık:** Aynı anda gelen düzenleme ve oy istekleri yalnızca transaction tasarımıyla korunuyor, testi yok.
 - **Seçmen sekmesi:** Aynı sekmede sayfa yenilenmeden başka bir oda koduna geçilirse eski token kalıyor (önceden de böyleydi).
+
+## Doğrulanmadı: sonradan eklenenler
+- [ ] Pusula sadeleştirme, bilgisayarda yan yana kriterler (en fazla 3) ve QR'lı projeksiyon: yalnızca build alındı. Kaydırıcılı kriterlerin 3 sütunda nasıl durduğuna bakılmadı.
+- [ ] Şablon satırındaki "Kullan" butonu: yalnızca build alındı.
+- [ ] /espada paneli: sunucu testli ve curl ile denendi. Arayüz yalnızca build edildi; giriş, filtreler, mobil görünüm, engelleme ve silme tarayıcıda denenmedi.
+- [ ] /espada: 30 günlük otomatik temizlik ve `TRUST_PROXY` arkasında çalışma denenmedi.
