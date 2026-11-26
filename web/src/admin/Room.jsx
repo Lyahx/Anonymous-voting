@@ -119,7 +119,7 @@ export default function AdminRoom() {
         <label>
           Soru tipi
           <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value, max_n: e.target.value === 'rating' ? 5 : 2 })}>
-            {Object.entries(TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            {Object.entries(TYPES).filter(([k]) => k !== 'team').map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </label>
         <label>

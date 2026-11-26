@@ -28,7 +28,11 @@ CREATE TABLE IF NOT EXISTS ballots(
 
 // rooms'a sonradan eklenen kolonlar: eski data.db'lerde eksikse eklenir, tekrar çalıştırılabilir.
 const roomCols = db.prepare('PRAGMA table_info(rooms)').all().map((c) => c.name);
-for (const [name, ddl] of [['max_voters', 'INTEGER']]) { // NULL = sınırsız
+for (const [name, ddl] of [
+  ['max_voters', 'INTEGER'], // NULL = sınırsız
+  ['kind', "TEXT NOT NULL DEFAULT 'classic'"], // classic | hackathon
+  ['criteria', "TEXT NOT NULL DEFAULT '[]'"], // JSON [{name, min, max, step}]
+]) {
   if (!roomCols.includes(name)) db.exec(`ALTER TABLE rooms ADD COLUMN ${name} ${ddl}`);
 }
 
@@ -44,7 +48,12 @@ export function tx(fn) {
   }
 }
 
-export const toPoll = (r) => ({ ...r, options: JSON.parse(r.options) });
+// Takım kriterleri odada tutulur; validate/tally imzası değişmesin diye poll nesnesine eklenir.
+export const toPoll = (r) => ({
+  ...r,
+  options: JSON.parse(r.options),
+  ...(r.type === 'team' && { criteria: JSON.parse(db.prepare('SELECT criteria FROM rooms WHERE id = ?').get(r.room_id).criteria) }),
+});
 
 export const pollsOf = (roomId) =>
   db.prepare('SELECT * FROM polls WHERE room_id = ? ORDER BY position').all(roomId).map(toPoll);

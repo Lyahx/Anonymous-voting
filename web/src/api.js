@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-export const TYPES = { single: 'Tek seçim', multi: 'Çoklu seçim', rating: 'Puan', ranked: 'Sıralı seçim' };
+export const TYPES = { single: 'Tek seçim', multi: 'Çoklu seçim', rating: 'Puan', ranked: 'Sıralı seçim', team: 'Takım' };
 
 export async function api(path, { method = 'GET', body, token } = {}) {
   const res = await fetch('/api' + path, {

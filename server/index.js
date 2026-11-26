@@ -3,7 +3,7 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { db, tx, toPoll, pollsOf, result, castVote } from './db.js';
-import { validate, podium } from './results.js';
+import { validate, podium, validCriteria } from './results.js';
 
 const PORT = process.env.PORT || 3001;
 const PASSWORD = process.env.ADMIN_PASSWORD;
@@ -14,7 +14,7 @@ if (!PASSWORD) {
   process.exit(1);
 }
 
-const TYPES = { single: 'Tek seçim', multi: 'Çoklu seçim', rating: 'Puan', ranked: 'Sıralı seçim' };
+const TYPES = { single: 'Tek seçim', multi: 'Çoklu seçim', rating: 'Puan', ranked: 'Sıralı seçim', team: 'Takım' };
 const CODE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // 0/O, 1/I karışmaz
 
 const app = express();
@@ -92,7 +92,8 @@ app.get('/api/rooms/:code/state', (req, res) => {
   const open = polls.find((p) => p.status === 'open');
   res.json({
     title: room.title,
-    poll: open && { id: open.id, type: open.type, question: open.question, options: open.options, max_n: open.max_n },
+    kind: room.kind,
+    poll: open && { id: open.id, type: open.type, question: open.question, options: open.options, max_n: open.max_n, criteria: open.criteria },
     voted: open ? !!db.prepare('SELECT 1 FROM receipts WHERE poll_id = ? AND token_hash = ?').get(open.id, th) : false,
     // Yalnız yönetici "birinciyi göster" deyince ve sayısız: projeksiyondaki sürpriz telefondan bozulmasın.
     closed: polls.filter((p) => p.status === 'revealed').reverse()
@@ -146,7 +147,7 @@ app.use('/api/admin', (req, res, next) => (isAdmin(req) ? next() : bad(res, 'Gir
 
 app.get('/api/admin/rooms', (req, res) => {
   res.json(db.prepare(`
-    SELECT r.id, r.code, r.title, r.max_voters,
+    SELECT r.id, r.code, r.title, r.kind, r.max_voters,
       (SELECT COUNT(*) FROM voters v WHERE v.room_id = r.id) AS voters,
       (SELECT COUNT(*) FROM polls p WHERE p.room_id = r.id) AS polls
     FROM rooms r ORDER BY r.id DESC`).all());
@@ -161,11 +162,16 @@ app.post('/api/admin/rooms', (req, res) => {
   if (!title || title.length > 100) return bad(res, 'Oda adı 1-100 karakter olmalı.');
   const max_voters = maxVoters(req.body?.max_voters);
   if (max_voters === undefined) return bad(res, BAD_MAX);
+  const kind = req.body?.kind ?? 'classic';
+  if (!['classic', 'hackathon'].includes(kind)) return bad(res, 'Oda tipi geçersiz.');
+  const criteria = kind === 'hackathon' ? validCriteria(req.body?.criteria) : [];
+  if (!criteria) return bad(res, '1-10 kriter gerekli: ad 1-50 karakter, min < max, adım > 0, aralık adıma tam bölünmeli (en fazla 100 adım).');
   for (let i = 0; i < 5; i++) {
     const code = Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
     try {
-      const { lastInsertRowid } = db.prepare('INSERT INTO rooms(code, title, max_voters) VALUES (?, ?, ?)').run(code, title, max_voters);
-      return res.status(201).json({ id: Number(lastInsertRowid), code, title, max_voters });
+      const { lastInsertRowid } = db.prepare('INSERT INTO rooms(code, title, max_voters, kind, criteria) VALUES (?, ?, ?, ?, ?)')
+        .run(code, title, max_voters, kind, JSON.stringify(criteria));
+      return res.status(201).json({ id: Number(lastInsertRowid), code, title, max_voters, kind, criteria });
     } catch (e) {
       if (!/UNIQUE/i.test(e.message)) throw e;
     }
@@ -184,7 +190,7 @@ app.get('/api/admin/rooms/:id', (req, res) => {
   const room = roomById(req.params.id);
   if (!room) return bad(res, 'Oda bulunamadı.', 404);
   res.json({
-    room,
+    room: { ...room, criteria: JSON.parse(room.criteria) },
     publicUrl: PUBLIC_URL,
     voters: voterCount(room.id),
     polls: pollsOf(room.id).map((p) => ({ ...p, result: result(p) })),
@@ -210,13 +216,19 @@ app.get('/api/admin/rooms/:id/events', (req, res) => {
 app.post('/api/admin/rooms/:id/polls', (req, res) => {
   const room = roomById(req.params.id);
   if (!room) return bad(res, 'Oda bulunamadı.', 404);
-  const { type } = req.body ?? {};
+  let { type } = req.body ?? {};
   const question = String(req.body?.question ?? '').trim();
-  if (!TYPES[type]) return bad(res, 'Soru tipi geçersiz.');
-  if (!question || question.length > 200) return bad(res, 'Soru 1-200 karakter olmalı.');
   let options = [];
   let max_n = 1;
-  if (type === 'rating') {
+  if (room.kind === 'hackathon') {
+    if (type != null && type !== 'team') return bad(res, 'Hackathon odasına yalnız takım eklenir.');
+    if (!question || question.length > 100) return bad(res, 'Takım adı 1-100 karakter olmalı.');
+    type = 'team';
+  } else if (!TYPES[type] || type === 'team') {
+    return bad(res, 'Soru tipi geçersiz.');
+  } else if (!question || question.length > 200) {
+    return bad(res, 'Soru 1-200 karakter olmalı.');
+  } else if (type === 'rating') {
     max_n = Number(req.body.max_n);
     if (![5, 10].includes(max_n)) return bad(res, 'Puan ölçeği 5 ya da 10 olmalı.');
   } else {
@@ -236,6 +248,22 @@ app.post('/api/admin/rooms/:id/polls', (req, res) => {
   res.sendStatus(204);
 });
 
+// Sonraki takım: açık olanı kapatır, hiç açılmamış ilk takımı açar.
+app.post('/api/admin/rooms/:id/next', (req, res) => {
+  const room = roomById(req.params.id);
+  if (!room) return bad(res, 'Oda bulunamadı.', 404);
+  const opened = tx(() => {
+    const next = db.prepare("SELECT id FROM polls WHERE room_id = ? AND status = 'draft' ORDER BY position LIMIT 1").get(room.id);
+    if (!next) return false;
+    db.prepare("UPDATE polls SET status = 'closed' WHERE room_id = ? AND status = 'open'").run(room.id);
+    db.prepare("UPDATE polls SET status = 'open' WHERE id = ?").run(next.id);
+    return true;
+  });
+  if (!opened) return bad(res, 'Açılacak takım kalmadı.', 409);
+  notify(room.id, true);
+  res.sendStatus(204);
+});
+
 const pollRow = (id) => db.prepare('SELECT * FROM polls WHERE id = ?').get(id);
 
 app.post('/api/admin/polls/:id/status', (req, res) => {
@@ -243,6 +271,7 @@ app.post('/api/admin/polls/:id/status', (req, res) => {
   const status = req.body?.status;
   if (!poll) return bad(res, 'Soru bulunamadı.', 404);
   if (!['open', 'closed', 'revealed'].includes(status)) return bad(res, 'Durum geçersiz.');
+  if (status === 'revealed' && poll.type === 'team') return bad(res, 'Takım puanları gösterilmez.');
   // revealed = kapalı + projeksiyonda birinci gösteriliyor; yalnız kapalı sorudan geçilir.
   if (status === 'revealed' && !['closed', 'revealed'].includes(poll.status)) return bad(res, 'Önce oylamayı bitir.', 409);
   tx(() => {
@@ -276,9 +305,12 @@ app.get('/api/admin/rooms/:id/export.csv', (req, res) => {
   const rows = [['Soru', 'Tip', 'Seçenek', 'Değer']];
   for (const p of pollsOf(room.id)) {
     const r = result(p);
-    r.labels.forEach((l, i) => rows.push([p.question, TYPES[p.type], l, r.values[i]]));
+    const team = p.type === 'team';
+    const fmt = (v) => (v == null ? '' : v.toFixed(2));
+    r.labels.forEach((l, i) => rows.push([p.question, TYPES[p.type], l, team ? fmt(r.values[i]) : r.values[i]]));
     rows.push([p.question, TYPES[p.type], 'Toplam oy', r.total]);
     if (r.average != null) rows.push([p.question, TYPES[p.type], 'Ortalama', r.average.toFixed(2)]);
+    if (team) rows.push([p.question, TYPES[p.type], 'Puan (0-100)', fmt(r.score)]);
   }
   res.type('text/csv; charset=utf-8')
     .set('Content-Disposition', `attachment; filename="${room.code}.csv"`)
