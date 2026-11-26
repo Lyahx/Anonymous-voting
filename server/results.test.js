@@ -1,7 +1,7 @@
 // DB_FILE=:memory: ile çalışır (npm test).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validate, tally, podium, validCriteria, phaseOf } from './results.js';
+import { validate, tally, podium, validCriteria, phaseOf, validPoll, validSetup } from './results.js';
 import { db, castVote, result, toPoll } from './db.js';
 
 const opts = ['A', 'B', 'C'];
@@ -111,4 +111,46 @@ test('phaseOf: waiting, running, ended', () => {
   assert.equal(phaseOf(ps('closed', 'draft')), 'running');
   assert.equal(phaseOf(ps('open')), 'running');
   assert.equal(phaseOf(ps('closed', 'revealed')), 'ended');
+});
+
+test('validPoll: tipe göre normalize ve red', () => {
+  assert.deepEqual(validPoll('classic', [], { type: 'single', question: ' Q ', options: [' A ', 'B'] }),
+    { type: 'single', question: 'Q', options: ['A', 'B'], max_n: 1 });
+  assert.deepEqual(validPoll('classic', [], { type: 'multi', question: 'Q', options: opts, max_n: 2 }).max_n, 2);
+  assert.deepEqual(validPoll('classic', [], { type: 'rating', question: 'Q', max_n: '10' }),
+    { type: 'rating', question: 'Q', options: [], max_n: 10 });
+  assert.ok(!validPoll('classic', [], { type: 'ranked', question: 'Q', options: opts }).error);
+  assert.deepEqual(validPoll('hackathon', criteria, { question: 'Takım 1' }),
+    { type: 'team', question: 'Takım 1', options: [], max_n: 1 });
+  const err = (kind, body) => validPoll(kind, criteria, body).error;
+  assert.equal(err('classic', { type: 'team', question: 'Q' }), 'Soru tipi geçersiz.');
+  assert.equal(err('classic', { type: 'toString', question: 'Q', options: opts }), 'Soru tipi geçersiz.');
+  assert.equal(err('hackathon', { type: 'single', question: 'Q' }), 'Hackathon odasına yalnız takım eklenir.');
+  assert.equal(err('classic', { type: 'single', question: 'Q', options: ['A'] }), '2 ile 12 arasında, boş olmayan seçenek gerekli.');
+  assert.equal(err('classic', { type: 'single', question: 'Q', options: ['A', ' '] }), '2 ile 12 arasında, boş olmayan seçenek gerekli.');
+  assert.equal(err('classic', { type: 'multi', question: 'Q', options: opts, max_n: 4 }), 'En fazla seçim sayısı geçersiz.');
+  assert.equal(err('classic', { type: 'rating', question: 'Q', max_n: 7 }), 'Puan ölçeği 5 ya da 10 olmalı.');
+  assert.equal(err('classic', { type: 'single', question: 'x'.repeat(201), options: opts }), 'Soru 1-200 karakter olmalı.');
+  assert.equal(err('hackathon', { question: '' }), 'Takım adı 1-100 karakter olmalı.');
+});
+
+test('validSetup: kurulum doğrulama', () => {
+  const classic = { title: ' Şablon ', kind: 'classic', max_voters: null, polls: [{ type: 'single', question: 'Q', options: ['A', 'B'] }] };
+  assert.deepEqual(validSetup(classic), {
+    title: 'Şablon', kind: 'classic', criteria: [], max_voters: null,
+    polls: [{ type: 'single', question: 'Q', options: ['A', 'B'], max_n: 1 }],
+  });
+  const hack = validSetup({ title: 'H', kind: 'hackathon', criteria, max_voters: 30, polls: [{ type: 'team', question: 'T' }] });
+  assert.deepEqual([hack.criteria, hack.max_voters, hack.polls[0].type], [criteria, 30, 'team']);
+  assert.deepEqual(validSetup({ title: 'Boş', polls: [] }).polls, []); // 0 soru serbest, tip varsayılan classic
+  const err = (b) => validSetup({ ...classic, ...b }).error;
+  assert.equal(err({ title: 'x'.repeat(121) }), 'Ad 1-120 karakter olmalı.');
+  assert.equal(err({ kind: 'x' }), 'Oda tipi geçersiz.');
+  assert.match(err({ kind: 'hackathon', criteria: [] }), /kriter gerekli/);
+  assert.match(err({ max_voters: 0 }), /Max katılımcı/);
+  assert.match(err({ max_voters: 2.5 }), /Max katılımcı/);
+  assert.equal(err({ kind: 'hackathon', criteria }), '1. takım: Hackathon odasına yalnız takım eklenir.');
+  assert.equal(err({ polls: [classic.polls[0], { type: 'team', question: 'T' }] }), '2. soru: Soru tipi geçersiz.');
+  assert.ok(err({ polls: Array(101).fill(classic.polls[0]) }));
+  assert.ok(err({ polls: undefined }));
 });

@@ -15,6 +15,56 @@ export function validCriteria(list) {
   return ok ? out : null;
 }
 
+export const TYPES = { single: 'Tek seçim', multi: 'Çoklu seçim', rating: 'Puan', ranked: 'Sıralı seçim', team: 'Takım' };
+// null = sınırsız, undefined = geçersiz
+export const maxVoters = (v) => (v == null || v === '' ? null : int(v) && v >= 1 && v <= 10000 ? v : undefined);
+export const BAD_MAX = 'Max katılımcı boş ya da 1-10000 arası tam sayı olmalı.';
+export const BAD_CRITERIA = '1-10 kriter gerekli: ad 1-50 karakter, min < max, adım > 0, aralık adıma tam bölünmeli (en fazla 100 adım).';
+
+// Soru/takım gövdesini oda tipine göre doğrular: {type, question, options, max_n} ya da {error}.
+export function validPoll(kind, _criteria, body) {
+  const { type } = body ?? {};
+  const question = String(body?.question ?? '').trim();
+  if (kind === 'hackathon') {
+    if (type != null && type !== 'team') return { error: 'Hackathon odasına yalnız takım eklenir.' };
+    if (!question || question.length > 100) return { error: 'Takım adı 1-100 karakter olmalı.' };
+    return { type: 'team', question, options: [], max_n: 1 };
+  }
+  if (!Object.hasOwn(TYPES, type) || type === 'team') return { error: 'Soru tipi geçersiz.' };
+  if (!question || question.length > 200) return { error: 'Soru 1-200 karakter olmalı.' };
+  if (type === 'rating') {
+    const max_n = Number(body.max_n);
+    return [5, 10].includes(max_n) ? { type, question, options: [], max_n } : { error: 'Puan ölçeği 5 ya da 10 olmalı.' };
+  }
+  const options = (Array.isArray(body.options) ? body.options : []).map((o) => String(o).trim());
+  if (options.length < 2 || options.length > 12 || options.some((o) => !o || o.length > 100)) {
+    return { error: '2 ile 12 arasında, boş olmayan seçenek gerekli.' };
+  }
+  const max_n = type === 'multi' ? Number(body.max_n) : 1;
+  if (!int(max_n) || max_n < 1 || max_n > options.length) return { error: 'En fazla seçim sayısı geçersiz.' };
+  return { type, question, options, max_n };
+}
+
+// Şablon/oda kurulumu: {title, kind, criteria, max_voters, polls} ya da {error}.
+export function validSetup(body) {
+  const title = String(body?.title ?? '').trim();
+  if (!title || title.length > 120) return { error: 'Ad 1-120 karakter olmalı.' };
+  const max_voters = maxVoters(body.max_voters);
+  if (max_voters === undefined) return { error: BAD_MAX };
+  const kind = body.kind ?? 'classic';
+  if (!['classic', 'hackathon'].includes(kind)) return { error: 'Oda tipi geçersiz.' };
+  const criteria = kind === 'hackathon' ? validCriteria(body.criteria) : [];
+  if (!criteria) return { error: BAD_CRITERIA };
+  if (!Array.isArray(body.polls) || body.polls.length > 100) return { error: 'En fazla 100 soru olabilir.' };
+  const polls = [];
+  for (const [i, p] of body.polls.entries()) {
+    const v = validPoll(kind, criteria, p);
+    if (v.error) return { error: `${i + 1}. ${kind === 'hackathon' ? 'takım' : 'soru'}: ${v.error}` };
+    polls.push(v);
+  }
+  return { title, kind, criteria, max_voters, polls };
+}
+
 export function validate({ type, options, max_n, criteria }, p) {
   const n = options.length;
   const idx = (i) => int(i) && i >= 0 && i < n;

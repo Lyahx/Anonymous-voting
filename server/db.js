@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS receipts(
 CREATE TABLE IF NOT EXISTS ballots(
   id TEXT PRIMARY KEY, poll_id INTEGER NOT NULL REFERENCES polls(id) ON DELETE CASCADE,
   payload TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS templates(id INTEGER PRIMARY KEY, title TEXT NOT NULL, setup TEXT NOT NULL);
 `);
 
 // rooms'a sonradan eklenen kolonlar: eski data.db'lerde eksikse eklenir, tekrar çalıştırılabilir.

@@ -3,7 +3,7 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { db, tx, toPoll, pollsOf, result, castVote } from './db.js';
-import { validate, podium, validCriteria, phaseOf } from './results.js';
+import { validate, podium, validCriteria, phaseOf, TYPES, maxVoters, BAD_MAX, BAD_CRITERIA, validPoll, validSetup } from './results.js';
 
 const PORT = process.env.PORT || 3001;
 const PASSWORD = process.env.ADMIN_PASSWORD;
@@ -14,7 +14,6 @@ if (!PASSWORD) {
   process.exit(1);
 }
 
-const TYPES = { single: 'Tek seçim', multi: 'Çoklu seçim', rating: 'Puan', ranked: 'Sıralı seçim', team: 'Takım' };
 const CODE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // 0/O, 1/I karışmaz
 
 const app = express();
@@ -170,25 +169,31 @@ app.get('/api/admin/rooms', (req, res) => {
     FROM rooms r ORDER BY r.id DESC`).all());
 });
 
-// null = sınırsız, undefined = geçersiz
-const maxVoters = (v) => (v == null || v === '' ? null : Number.isInteger(v) && v >= 1 && v <= 10000 ? v : undefined);
-const BAD_MAX = 'Max katılımcı boş ya da 1-10000 arası tam sayı olmalı.';
+const BAD_TITLE = 'Oda adı 1-100 karakter olmalı.';
+const insertPoll = db.prepare('INSERT INTO polls(room_id, type, question, options, max_n, position) VALUES (?, ?, ?, ?, ?, ?)');
 
 app.post('/api/admin/rooms', (req, res) => {
   const title = String(req.body?.title ?? '').trim();
-  if (!title || title.length > 100) return bad(res, 'Oda adı 1-100 karakter olmalı.');
-  const max_voters = maxVoters(req.body?.max_voters);
-  if (max_voters === undefined) return bad(res, BAD_MAX);
-  const kind = req.body?.kind ?? 'classic';
-  if (!['classic', 'hackathon'].includes(kind)) return bad(res, 'Oda tipi geçersiz.');
-  const criteria = kind === 'hackathon' ? validCriteria(req.body?.criteria) : [];
-  if (!criteria) return bad(res, '1-10 kriter gerekli: ad 1-50 karakter, min < max, adım > 0, aralık adıma tam bölünmeli (en fazla 100 adım).');
+  if (!title || title.length > 100) return bad(res, BAD_TITLE);
+  let polls = [];
+  if (req.body?.template_id != null) {
+    const t = db.prepare('SELECT setup FROM templates WHERE id = ?').get(req.body.template_id);
+    if (!t) return bad(res, 'Şablon bulunamadı.', 404);
+    polls = JSON.parse(t.setup).polls;
+  }
+  const s = validSetup({ ...req.body, title, polls });
+  if (s.error) return bad(res, s.error);
+  const { max_voters, kind, criteria } = s;
   for (let i = 0; i < 5; i++) {
     const code = Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
     try {
-      const { lastInsertRowid } = db.prepare('INSERT INTO rooms(code, title, max_voters, kind, criteria) VALUES (?, ?, ?, ?, ?)')
-        .run(code, title, max_voters, kind, JSON.stringify(criteria));
-      return res.status(201).json({ id: Number(lastInsertRowid), code, title, max_voters, kind, criteria });
+      const id = tx(() => {
+        const id = Number(db.prepare('INSERT INTO rooms(code, title, max_voters, kind, criteria) VALUES (?, ?, ?, ?, ?)')
+          .run(code, title, max_voters, kind, JSON.stringify(criteria)).lastInsertRowid);
+        s.polls.forEach((p, n) => insertPoll.run(id, p.type, p.question, JSON.stringify(p.options), p.max_n, n + 1));
+        return id;
+      });
+      return res.status(201).json({ id, code, title, max_voters, kind, criteria });
     } catch (e) {
       if (!/UNIQUE/i.test(e.message)) throw e;
     }
@@ -196,12 +201,53 @@ app.post('/api/admin/rooms', (req, res) => {
   bad(res, 'Oda kodu üretilemedi, tekrar dene.', 500);
 });
 
+const roomById = (id) => db.prepare('SELECT * FROM rooms WHERE id = ?').get(id);
+const setupOf = (room) => JSON.stringify({
+  kind: room.kind, criteria: JSON.parse(room.criteria), max_voters: room.max_voters,
+  polls: pollsOf(room.id).map(({ type, question, options, max_n }) => ({ type, question, options, max_n })),
+});
+const saveTemplate = (title, setup) =>
+  Number(db.prepare('INSERT INTO templates(title, setup) VALUES (?, ?)').run(title, setup).lastInsertRowid);
+
 app.delete('/api/admin/rooms/:id', (req, res) => {
-  db.prepare('DELETE FROM rooms WHERE id = ?').run(req.params.id);
+  tx(() => {
+    const room = roomById(req.params.id);
+    if (!room) return;
+    saveTemplate(`${room.title} (silindi)`, setupOf(room));
+    db.prepare('DELETE FROM rooms WHERE id = ?').run(room.id);
+  });
   res.sendStatus(204);
 });
 
-const roomById = (id) => db.prepare('SELECT * FROM rooms WHERE id = ?').get(id);
+app.post('/api/admin/rooms/:id/template', (req, res) => {
+  const room = roomById(req.params.id);
+  if (!room) return bad(res, 'Oda bulunamadı.', 404);
+  res.status(201).json({ id: saveTemplate(room.title, setupOf(room)) });
+});
+
+app.get('/api/admin/templates', (req, res) => {
+  res.json(db.prepare(`SELECT id, title, setup->>'kind' AS kind, json_array_length(setup, '$.polls') AS polls
+    FROM templates ORDER BY id DESC`).all());
+});
+
+app.get('/api/admin/templates/:id', (req, res) => {
+  const t = db.prepare('SELECT * FROM templates WHERE id = ?').get(req.params.id);
+  if (!t) return bad(res, 'Şablon bulunamadı.', 404);
+  res.json({ id: t.id, title: t.title, ...JSON.parse(t.setup) });
+});
+
+app.put('/api/admin/templates/:id', (req, res) => {
+  const { error, title, ...setup } = validSetup(req.body);
+  if (error) return bad(res, error);
+  const { changes } = db.prepare('UPDATE templates SET title = ?, setup = ? WHERE id = ?').run(title, JSON.stringify(setup), req.params.id);
+  if (!changes) return bad(res, 'Şablon bulunamadı.', 404);
+  res.sendStatus(204);
+});
+
+app.delete('/api/admin/templates/:id', (req, res) => {
+  db.prepare('DELETE FROM templates WHERE id = ?').run(req.params.id);
+  res.sendStatus(204);
+});
 
 app.get('/api/admin/rooms/:id', (req, res) => {
   const room = roomById(req.params.id);
@@ -218,10 +264,29 @@ app.get('/api/admin/rooms/:id', (req, res) => {
 app.patch('/api/admin/rooms/:id', (req, res) => {
   const room = roomById(req.params.id);
   if (!room) return bad(res, 'Oda bulunamadı.', 404);
-  const max_voters = maxVoters(req.body?.max_voters);
-  if (max_voters === undefined) return bad(res, BAD_MAX);
-  db.prepare('UPDATE rooms SET max_voters = ? WHERE id = ?').run(max_voters, room.id);
-  notify(room.id, false);
+  const b = req.body ?? {};
+  const set = {};
+  if ('title' in b) {
+    set.title = String(b.title ?? '').trim();
+    if (!set.title || set.title.length > 100) return bad(res, BAD_TITLE);
+  }
+  if ('max_voters' in b) {
+    set.max_voters = maxVoters(b.max_voters);
+    if (set.max_voters === undefined) return bad(res, BAD_MAX);
+  }
+  if ('criteria' in b) {
+    if (room.kind !== 'hackathon') return bad(res, 'Kriterler yalnız hackathon odasında var.');
+    const c = validCriteria(b.criteria);
+    if (!c) return bad(res, BAD_CRITERIA);
+    set.criteria = JSON.stringify(c);
+  }
+  const ok = tx(() => {
+    if (set.criteria && db.prepare('SELECT 1 FROM ballots b JOIN polls p ON p.id = b.poll_id WHERE p.room_id = ?').get(room.id)) return false;
+    for (const [k, v] of Object.entries(set)) db.prepare(`UPDATE rooms SET ${k} = ? WHERE id = ?`).run(v, room.id);
+    return true;
+  });
+  if (!ok) return bad(res, 'Puan verilmiş odada kriterler değişmez.', 409);
+  notify(room.id, true);
   res.sendStatus(204);
 });
 
@@ -234,34 +299,10 @@ app.get('/api/admin/rooms/:id/events', (req, res) => {
 app.post('/api/admin/rooms/:id/polls', (req, res) => {
   const room = roomById(req.params.id);
   if (!room) return bad(res, 'Oda bulunamadı.', 404);
-  let { type } = req.body ?? {};
-  const question = String(req.body?.question ?? '').trim();
-  let options = [];
-  let max_n = 1;
-  if (room.kind === 'hackathon') {
-    if (type != null && type !== 'team') return bad(res, 'Hackathon odasına yalnız takım eklenir.');
-    if (!question || question.length > 100) return bad(res, 'Takım adı 1-100 karakter olmalı.');
-    type = 'team';
-  } else if (!TYPES[type] || type === 'team') {
-    return bad(res, 'Soru tipi geçersiz.');
-  } else if (!question || question.length > 200) {
-    return bad(res, 'Soru 1-200 karakter olmalı.');
-  } else if (type === 'rating') {
-    max_n = Number(req.body.max_n);
-    if (![5, 10].includes(max_n)) return bad(res, 'Puan ölçeği 5 ya da 10 olmalı.');
-  } else {
-    options = (Array.isArray(req.body.options) ? req.body.options : []).map((o) => String(o).trim());
-    if (options.length < 2 || options.length > 12 || options.some((o) => !o || o.length > 100)) {
-      return bad(res, '2 ile 12 arasında, boş olmayan seçenek gerekli.');
-    }
-    if (type === 'multi') {
-      max_n = Number(req.body.max_n);
-      if (!Number.isInteger(max_n) || max_n < 1 || max_n > options.length) return bad(res, 'En fazla seçim sayısı geçersiz.');
-    }
-  }
+  const p = validPoll(room.kind, JSON.parse(room.criteria), req.body);
+  if (p.error) return bad(res, p.error);
   const { n } = db.prepare('SELECT COALESCE(MAX(position), 0) + 1 AS n FROM polls WHERE room_id = ?').get(room.id);
-  db.prepare('INSERT INTO polls(room_id, type, question, options, max_n, position) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(room.id, type, question, JSON.stringify(options), max_n, n);
+  insertPoll.run(room.id, p.type, p.question, JSON.stringify(p.options), p.max_n, n);
   notify(room.id, true);
   res.sendStatus(204);
 });
@@ -297,6 +338,23 @@ app.post('/api/admin/polls/:id/status', (req, res) => {
     if (status === 'open') db.prepare("UPDATE polls SET status = 'closed' WHERE room_id = ? AND status = 'open'").run(poll.room_id);
     db.prepare('UPDATE polls SET status = ? WHERE id = ?').run(status, poll.id);
   });
+  notify(poll.room_id, true);
+  res.sendStatus(204);
+});
+
+app.patch('/api/admin/polls/:id', (req, res) => {
+  const poll = pollRow(req.params.id);
+  if (!poll) return bad(res, 'Soru bulunamadı.', 404);
+  const room = roomById(poll.room_id);
+  const p = validPoll(room.kind, JSON.parse(room.criteria), { ...req.body, type: poll.type });
+  if (p.error) return bad(res, p.error);
+  const ok = tx(() => {
+    if (db.prepare('SELECT 1 FROM ballots WHERE poll_id = ?').get(poll.id)) return false;
+    db.prepare('UPDATE polls SET question = ?, options = ?, max_n = ? WHERE id = ?')
+      .run(p.question, JSON.stringify(p.options), p.max_n, poll.id);
+    return true;
+  });
+  if (!ok) return bad(res, 'Bu soru oy aldı, düzenlenemez.', 409);
   notify(poll.room_id, true);
   res.sendStatus(204);
 });
