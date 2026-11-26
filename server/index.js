@@ -39,7 +39,11 @@ const log = (req, kind, { room, detail } = {}) =>
   insertLog.run(Date.now(), kind, req.ip ?? null, req.get('user-agent')?.slice(0, 300) ?? null,
     room?.id ?? null, room?.code ?? null, detail ? JSON.stringify(detail) : null);
 
-const prune = () => db.prepare('DELETE FROM logs WHERE at < ?').run(Date.now() - 30 * 86_400_000);
+const prune = () => {
+  const old = Date.now() - 30 * 86_400_000;
+  db.prepare('DELETE FROM logs WHERE at < ?').run(old);
+  db.prepare('DELETE FROM voter_ips WHERE at < ?').run(old);
+};
 prune();
 setInterval(prune, 3_600_000).unref();
 
@@ -125,6 +129,9 @@ app.post('/api/rooms/:code/join', limit('join', 120), (req, res) => {
     log(req, 'join_new', { room });
     notify(room.id, false);
   }
+  // Kişi kartları için token ↔ IP; oy anında değil, yalnız burada yazılır.
+  db.prepare('INSERT OR IGNORE INTO voter_ips(room_id, token_hash, ip, at) VALUES (?, ?, ?, ?)')
+    .run(room.id, hash(token), req.ip ?? '', Date.now());
   res.json({ token, title: room.title });
 });
 
@@ -494,10 +501,48 @@ app.get('/api/espada/summary', (req, res) => {
   });
 });
 
+// Kişi kartları: filtreye uyan kayıtlar IP'ye göre, son görülen üstte. Token/hash/soru id'si/oy zamanı dönmez.
+app.get('/api/espada/people', (req, res) => {
+  const { before, ...q } = req.query; // burada before = ms (son görülme), logFilter'daki id değil
+  const f = logFilter(q);
+  const b = before == null || before === '' ? null : Number(before);
+  if (f.error || (b != null && !Number.isFinite(b))) return bad(res, 'Filtre geçersiz.');
+  // shortcut: aynı ms'de son görülen iki IP sayfa sınırına düşerse biri atlanır; çok kullanıcıda (last, ip) imleci.
+  const rows = db.prepare(`SELECT ip, MIN(at) AS first, MAX(at) AS last, COUNT(*) AS events, json_group_array(DISTINCT ua) AS uas
+    FROM logs WHERE ${f.where} AND ip IS NOT NULL GROUP BY ip HAVING ? IS NULL OR MAX(at) < ?
+    ORDER BY last DESC LIMIT 100`).all(...f.args, b, b);
+  const tokensOf = db.prepare(`SELECT v.room_id, v.token_hash, r.code, r.title, r.kind FROM voter_ips v
+    JOIN rooms r ON r.id = v.room_id WHERE v.ip = ? ORDER BY v.at, v.rowid`);
+  const voted = db.prepare(`SELECT p.question FROM polls p JOIN receipts r ON r.poll_id = p.id
+    WHERE p.room_id = ? AND r.token_hash = ? ORDER BY p.position`);
+  const missed = db.prepare(`SELECT question FROM polls p WHERE room_id = ? AND status != 'draft'
+    AND NOT EXISTS (SELECT 1 FROM receipts r WHERE r.poll_id = p.id AND r.token_hash = ?) ORDER BY position`);
+  const people = rows.map(({ ip, first, last, events, uas }) => {
+    const rooms = new Map();
+    for (const t of tokensOf.all(ip)) {
+      if (!rooms.has(t.room_id)) rooms.set(t.room_id, { code: t.code, title: t.title, kind: t.kind, tokens: [] });
+      const { tokens } = rooms.get(t.room_id);
+      tokens.push({
+        n: tokens.length + 1,
+        voted: voted.all(t.room_id, t.token_hash).map((p) => p.question),
+        missed: missed.all(t.room_id, t.token_hash).map((p) => p.question),
+      });
+    }
+    return {
+      ip, first, last, events,
+      devices: [...new Set(JSON.parse(uas).map(device))],
+      banned: banned.has(ip) || banned.has(ip.replace(/^::ffff:/, '')),
+      rooms: [...rooms.values()],
+    };
+  });
+  res.json({ people, next: rows.length === 100 ? rows.at(-1).last : null });
+});
+
 app.delete('/api/espada/logs', (req, res) => {
   const f = logFilter(req.query);
   if (f.error) return bad(res, f.error);
   const deleted = Number(db.prepare(`DELETE FROM logs WHERE ${f.where}`).run(...f.args).changes);
+  if (f.where === '1') db.prepare('DELETE FROM voter_ips').run(); // "Tümünü sil": eşleşmeler de gider
   log(req, 'espada_action', { detail: { action: 'delete', deleted } });
   res.json({ deleted });
 });
@@ -515,7 +560,8 @@ app.post('/api/espada/bans', (req, res) => {
 });
 
 app.delete('/api/espada/bans/:ip', (req, res) => {
-  db.prepare('DELETE FROM bans WHERE ip = ?').run(req.params.ip);
+  // Engel kontrolü ::ffff: önekini yok sayar; kaldırma da iki biçimi birden siler.
+  db.prepare('DELETE FROM bans WHERE ip IN (?, ?)').run(req.params.ip, req.params.ip.replace(/^::ffff:/, ''));
   loadBans();
   log(req, 'espada_action', { detail: { action: 'unban', ip: req.params.ip } });
   res.sendStatus(204);

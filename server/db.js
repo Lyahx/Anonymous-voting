@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS logs(
   room_id INTEGER, room_code TEXT, detail TEXT);
 CREATE INDEX IF NOT EXISTS logs_at ON logs(at);
 CREATE TABLE IF NOT EXISTS bans(ip TEXT PRIMARY KEY, at INTEGER NOT NULL, note TEXT);
+-- /espada kişi kartları: token ↔ IP, yalnız katılımda yazılır (oyda asla). at = ilk görülme (ms).
+CREATE TABLE IF NOT EXISTS voter_ips(
+  room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE, token_hash TEXT NOT NULL,
+  ip TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(room_id, token_hash, ip));
 `);
 
 // rooms'a sonradan eklenen kolonlar: eski data.db'lerde eksikse eklenir, tekrar çalıştırılabilir.
