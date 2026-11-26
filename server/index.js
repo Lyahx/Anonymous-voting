@@ -1,12 +1,15 @@
 import express from 'express';
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { db, tx, toPoll, pollsOf, result, castVote } from './db.js';
 import { validate, podium, validCriteria, phaseOf, TYPES, maxVoters, BAD_MAX, BAD_CRITERIA, validPoll, validSetup } from './results.js';
+import { device, logFilter } from './espada.js';
 
 const PORT = process.env.PORT || 3001;
 const PASSWORD = process.env.ADMIN_PASSWORD;
+const ESPADA = process.env.ESPADA_PASSWORD;
 const PUBLIC_URL = process.env.PUBLIC_URL || '';
 const SECRET = process.env.SESSION_SECRET || randomBytes(32).toString('hex');
 if (!PASSWORD) {
@@ -16,7 +19,7 @@ if (!PASSWORD) {
 
 const CODE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // 0/O, 1/I karışmaz
 
-const app = express();
+export const app = express();
 app.disable('x-powered-by');
 // Proxy arkasında (Railway vb.) gerçek istemci IP'si için: TRUST_PROXY=1. Doğrudan internete açıkken ayarlama.
 if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY));
@@ -26,14 +29,47 @@ const bad = (res, error, status = 400) => res.status(status).json({ error });
 const hash = (t) => createHash('sha256').update(String(t)).digest('hex');
 const safeEq = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
+// --- kayıtlar (/espada) ---
+// Gizli oy (kesin kural): oy ve seçmenin state/events istekleri hiç kaydedilmez;
+// hiçbir kayıtta token, token hash'i, soru id'si ya da oy içeriği olmaz.
+const silent = (path) => /^\/api\/(polls\/[^/]+\/vote|rooms\/[^/]+\/(state|events))\/?$/i.test(path);
+const pathOf = (path) => path.replace(/\/polls\/[^/]+/gi, '/polls/:id').slice(0, 200);
+const insertLog = db.prepare('INSERT INTO logs(at, kind, ip, ua, room_id, room_code, detail) VALUES (?, ?, ?, ?, ?, ?, ?)');
+const log = (req, kind, { room, detail } = {}) =>
+  insertLog.run(Date.now(), kind, req.ip ?? null, req.get('user-agent')?.slice(0, 300) ?? null,
+    room?.id ?? null, room?.code ?? null, detail ? JSON.stringify(detail) : null);
+
+const prune = () => db.prepare('DELETE FROM logs WHERE at < ?').run(Date.now() - 30 * 86_400_000);
+prune();
+setInterval(prune, 3_600_000).unref();
+
+// Sel gibi gelen 429/403'ler diske taşmasın: anahtar başına pencerede bir kayıt.
+const noted = new Set();
+const logOnce = (key, req, kind, opts) => noted.has(key) || (noted.add(key), log(req, kind, opts));
+
+let banned = new Set();
+const loadBans = () => (banned = new Set(db.prepare('SELECT ip FROM bans').all().map((r) => r.ip)));
+loadBans();
+// Engel /api'nin tamamında, /api/espada hariç: kendini engelleyen geri açabilsin.
+app.use((req, res, next) => {
+  const ip = req.ip ?? '';
+  if (!/^\/api\//i.test(req.path) || /^\/api\/espada(\/|$)/i.test(req.path)
+    || !(banned.has(ip) || banned.has(ip.replace(/^::ffff:/, '')))) return next();
+  if (!silent(req.path)) logOnce('banned' + ip, req, 'banned', { detail: { method: req.method, path: pathOf(req.path) } });
+  bad(res, 'Erişim engellendi.', 403);
+});
+
 // --- basit hız sınırı (bellekte, süreç başına) ---
 const hits = new Map();
-setInterval(() => hits.clear(), 10 * 60_000).unref();
+setInterval(() => (hits.clear(), noted.clear()), 10 * 60_000).unref();
 const limit = (name, max, ms = 60_000) => (req, res, next) => {
   const k = name + req.ip;
   const now = Date.now();
   const h = (hits.get(k) || []).filter((t) => now - t < ms);
-  if (h.length >= max) return bad(res, 'Çok fazla istek. Biraz bekleyip tekrar dene.', 429);
+  if (h.length >= max) {
+    if (name !== 'vote') logOnce(k, req, 'rate_limited', { detail: { limit: name } }); // oy asla kaydedilmez
+    return bad(res, 'Çok fazla istek. Biraz bekleyip tekrar dene.', 429);
+  }
   h.push(now);
   hits.set(k, h);
   next();
@@ -73,12 +109,20 @@ const onlineCount = (roomId) => online.get(roomId)?.size || 0;
 
 app.post('/api/rooms/:code/join', limit('join', 120), (req, res) => {
   const room = roomByCode(req.params.code);
-  if (!room) return bad(res, 'Bu kodla bir oda bulunamadı. Kodu kontrol et.', 404);
+  if (!room) {
+    log(req, 'join_bad_code', { detail: { code: req.params.code.slice(0, 20) } });
+    return bad(res, 'Bu kodla bir oda bulunamadı. Kodu kontrol et.', 404);
+  }
   let token = req.get('x-token');
-  if (!token || !isVoter(room.id, hash(token))) {
-    if (room.max_voters && voterCount(room.id) >= room.max_voters) return bad(res, 'Oda dolu.', 409);
+  if (token && isVoter(room.id, hash(token))) log(req, 'join_back', { room });
+  else {
+    if (room.max_voters && voterCount(room.id) >= room.max_voters) {
+      log(req, 'join_full', { room });
+      return bad(res, 'Oda dolu.', 409);
+    }
     token = randomBytes(16).toString('hex');
     db.prepare('INSERT INTO voters(room_id, token_hash) VALUES (?, ?)').run(room.id, hash(token));
+    log(req, 'join_new', { room });
     notify(room.id, false);
   }
   res.json({ token, title: room.title });
@@ -143,23 +187,46 @@ app.post('/api/polls/:id/vote', limit('vote', 60), (req, res) => {
 
 // --- admin ---
 const sign = (v) => createHmac('sha256', SECRET).update(v).digest('base64url');
-const isAdmin = (req) => {
-  const m = /(?:^|; )admin=([^;]+)/.exec(req.headers.cookie || '');
-  const [exp, sig] = m ? m[1].split('.') : [];
-  return !!sig && Number(exp) > Date.now() && safeEq(sig, sign(exp));
+// Admin imzası eskisi gibi öneksiz (açık oturumlar düşmesin); espada önekli, biri diğerinin yerine geçmesin.
+const sig = (name, exp) => sign(name === 'admin' ? exp : name + exp);
+const authed = (req, name) => {
+  const m = new RegExp(`(?:^|; )${name}=([^;]+)`).exec(req.headers.cookie || '');
+  const [exp, s] = m ? m[1].split('.') : [];
+  return !!s && Number(exp) > Date.now() && safeEq(s, sig(name, exp));
 };
-const cookie = (value, maxAge) =>
-  `admin=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${PUBLIC_URL.startsWith('https') ? '; Secure' : ''}`;
-
-app.post('/api/admin/login', limit('login', 10), (req, res) => {
+const cookie = (name, value, maxAge) =>
+  `${name}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${PUBLIC_URL.startsWith('https') ? '; Secure' : ''}`;
+const login = (name, password) => (req, res) => {
   const given = String(req.body?.password ?? '');
-  if (!safeEq(hash(given), hash(PASSWORD))) return bad(res, 'Parola yanlış.', 401);
+  if (!safeEq(hash(given), hash(password))) {
+    log(req, `${name}_login_fail`);
+    return bad(res, 'Parola yanlış.', 401);
+  }
+  log(req, `${name}_login_ok`);
   const exp = String(Date.now() + 12 * 3600_000);
-  res.set('Set-Cookie', cookie(`${exp}.${sign(exp)}`, 12 * 3600)).sendStatus(204);
-});
-app.post('/api/admin/logout', (req, res) => res.set('Set-Cookie', cookie('', 0)).sendStatus(204));
+  res.set('Set-Cookie', cookie(name, `${exp}.${sig(name, exp)}`, 12 * 3600)).sendStatus(204);
+};
 
-app.use('/api/admin', (req, res, next) => (isAdmin(req) ? next() : bad(res, 'Giriş gerekli.', 401)));
+// admin_action: GET dışı her admin isteği + CSV, yanıt bitince durum koduyla (yetkisiz denemeler dahil).
+app.use('/api/admin', (req, res, next) => {
+  const csv = /^\/rooms\/\d+\/export\.csv$/i.test(req.path);
+  if ((['GET', 'HEAD'].includes(req.method) && !csv) || /^\/(login|logout)\/?$/i.test(req.path)) return next();
+  const path = pathOf(req.baseUrl + req.path);
+  // Oda silinmeden önce bakılır ki silme kaydında oda görünsün.
+  const m = /^\/(rooms|polls)\/(\d+)/i.exec(req.path);
+  const roomId = m && (m[1].toLowerCase() === 'rooms' ? m[2] : pollRow(m[2])?.room_id);
+  const room = roomId != null ? roomById(roomId) : null;
+  res.on('finish', () => log(req, 'admin_action', { room, detail: { method: req.method, path, status: res.statusCode } }));
+  next();
+});
+
+app.post('/api/admin/login', limit('login', 10), login('admin', PASSWORD));
+app.post('/api/admin/logout', (req, res) => {
+  log(req, 'admin_logout');
+  res.set('Set-Cookie', cookie('admin', '', 0)).sendStatus(204);
+});
+
+app.use('/api/admin', (req, res, next) => (authed(req, 'admin') ? next() : bad(res, 'Giriş gerekli.', 401)));
 
 app.get('/api/admin/rooms', (req, res) => {
   res.json(db.prepare(`
@@ -393,6 +460,67 @@ app.get('/api/admin/rooms/:id/export.csv', (req, res) => {
     .send('﻿' + rows.map((r) => r.map(cell).join(',')).join('\r\n'));
 });
 
+// --- /espada kayıt paneli (ESPADA_PASSWORD yoksa kapalı: yalnız /status yanıt verir) ---
+app.get('/api/espada/status', (req, res) => res.json({ enabled: !!ESPADA, authed: !!ESPADA && authed(req, 'espada') }));
+app.use('/api/espada', (req, res, next) => (ESPADA ? next() : res.sendStatus(404)));
+app.post('/api/espada/login', limit('espada', 10), login('espada', ESPADA));
+app.post('/api/espada/logout', (req, res) => res.set('Set-Cookie', cookie('espada', '', 0)).sendStatus(204));
+app.use('/api/espada', (req, res, next) => (authed(req, 'espada') ? next() : bad(res, 'Giriş gerekli.', 401)));
+
+app.get('/api/espada/logs', (req, res) => {
+  const f = logFilter(req.query);
+  if (f.error) return bad(res, f.error);
+  const logs = db.prepare(`SELECT * FROM logs WHERE ${f.where} ORDER BY id DESC LIMIT 200`).all(...f.args)
+    .map((l) => ({ ...l, detail: l.detail && JSON.parse(l.detail) }));
+  res.json({ logs, next: logs.length === 200 ? logs.at(-1).id : null });
+});
+
+app.get('/api/espada/summary', (req, res) => {
+  const f = logFilter(req.query);
+  if (f.error) return bad(res, f.error);
+  const { total, ips, adminFails } = db.prepare(`SELECT COUNT(*) AS total, COUNT(DISTINCT ip) AS ips,
+    COUNT(*) FILTER (WHERE kind = 'admin_login_fail') AS adminFails FROM logs WHERE ${f.where}`).get(...f.args);
+  const topJoiners = db.prepare(`SELECT ip, COUNT(*) AS n FROM logs WHERE ${f.where} AND kind = 'join_new'
+    GROUP BY ip ORDER BY n DESC LIMIT 10`).all(...f.args);
+  // Cihaz = tekil (IP, user-agent) çifti; aynı telefonun her isteği ayrı sayılmasın.
+  const devices = {};
+  for (const { ua } of db.prepare(`SELECT ua FROM logs WHERE ${f.where} GROUP BY ip, ua`).all(...f.args)) {
+    const label = device(ua);
+    devices[label] = (devices[label] || 0) + 1;
+  }
+  res.json({
+    total, ips, adminFails, topJoiners,
+    devices: Object.entries(devices).map(([label, n]) => ({ label, n })).sort((a, b) => b.n - a.n),
+  });
+});
+
+app.delete('/api/espada/logs', (req, res) => {
+  const f = logFilter(req.query);
+  if (f.error) return bad(res, f.error);
+  const deleted = Number(db.prepare(`DELETE FROM logs WHERE ${f.where}`).run(...f.args).changes);
+  log(req, 'espada_action', { detail: { action: 'delete', deleted } });
+  res.json({ deleted });
+});
+
+app.get('/api/espada/bans', (req, res) => res.json(db.prepare('SELECT ip, at, note FROM bans ORDER BY at DESC').all()));
+
+app.post('/api/espada/bans', (req, res) => {
+  const ip = String(req.body?.ip ?? '').trim();
+  if (!isIP(ip)) return bad(res, 'IP adresi geçersiz.');
+  const note = String(req.body?.note ?? '').trim().slice(0, 200) || null;
+  db.prepare('INSERT OR REPLACE INTO bans(ip, at, note) VALUES (?, ?, ?)').run(ip, Date.now(), note);
+  loadBans();
+  log(req, 'espada_action', { detail: { action: 'ban', ip } });
+  res.sendStatus(204);
+});
+
+app.delete('/api/espada/bans/:ip', (req, res) => {
+  db.prepare('DELETE FROM bans WHERE ip = ?').run(req.params.ip);
+  loadBans();
+  log(req, 'espada_action', { detail: { action: 'unban', ip: req.params.ip } });
+  res.sendStatus(204);
+});
+
 // --- arayüz (üretimde web/dist) ---
 app.use('/api', (req, res) => res.sendStatus(404));
 const dist = fileURLToPath(new URL('../web/dist/', import.meta.url));
@@ -401,4 +529,5 @@ if (existsSync(dist)) {
   app.use((req, res) => res.sendFile(dist + 'index.html'));
 }
 
-app.listen(PORT, () => console.log(`Anonim oylama: http://localhost:${PORT}`));
+// Testler app'i içe aktarır; yalnız doğrudan çalıştırılınca dinle.
+if (process.argv[1] === fileURLToPath(import.meta.url)) app.listen(PORT, () => console.log(`Anonim oylama: http://localhost:${PORT}`));

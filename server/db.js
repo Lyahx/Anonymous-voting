@@ -25,6 +25,12 @@ CREATE TABLE IF NOT EXISTS ballots(
   id TEXT PRIMARY KEY, poll_id INTEGER NOT NULL REFERENCES polls(id) ON DELETE CASCADE,
   payload TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS templates(id INTEGER PRIMARY KEY, title TEXT NOT NULL, setup TEXT NOT NULL);
+-- /espada kayıtları. room_id'de FK yok: oda silinse de kayıt kalsın. at = ms, detail = JSON.
+CREATE TABLE IF NOT EXISTS logs(
+  id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, ip TEXT, ua TEXT,
+  room_id INTEGER, room_code TEXT, detail TEXT);
+CREATE INDEX IF NOT EXISTS logs_at ON logs(at);
+CREATE TABLE IF NOT EXISTS bans(ip TEXT PRIMARY KEY, at INTEGER NOT NULL, note TEXT);
 `);
 
 // rooms'a sonradan eklenen kolonlar: eski data.db'lerde eksikse eklenir, tekrar çalıştırılabilir.
