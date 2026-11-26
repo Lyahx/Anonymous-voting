@@ -10,10 +10,13 @@ export default function Rooms() {
   const [max, setMax] = useState('');
   const [kind, setKind] = useState('classic');
   const [criteria, setCriteria] = useState([{ ...CRITERION }]);
+  const [templates, setTemplates] = useState(null);
+  const [template, setTemplate] = useState(''); // '' = Boş
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
-  const load = () => api('/admin/rooms').then(setRooms).catch((e) => setError(e.message));
+  const load = () => Promise.all([api('/admin/rooms'), api('/admin/templates')])
+    .then(([r, t]) => { setRooms(r); setTemplates(t); }).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
 
   const create = async (e) => {
@@ -22,6 +25,7 @@ export default function Rooms() {
       const room = await api('/admin/rooms', { method: 'POST', body: {
         title, kind, max_voters: max ? Number(max) : null,
         criteria: kind === 'hackathon' ? toCriteria(criteria) : [],
+        ...(template && { template_id: Number(template) }),
       } });
       navigate(`/admin/rooms/${room.id}`);
     } catch (err) {
@@ -29,9 +33,27 @@ export default function Rooms() {
     }
   };
   const remove = async (room) => {
-    if (!confirm(`"${room.title}" odası ve içindeki tüm oylar silinsin mi? Bu geri alınamaz.`)) return;
+    if (!confirm(`"${room.title}" odası silinsin mi? Oylar silinecek, kurulum şablonlara kaydedilecek.`)) return;
     await api(`/admin/rooms/${room.id}`, { method: 'DELETE' });
     load();
+  };
+  const removeTemplate = (t) => {
+    if (!confirm(`"${t.title}" şablonu kalıcı olarak silinsin mi?`)) return;
+    api(`/admin/templates/${t.id}`, { method: 'DELETE' }).then(load, (e) => setError(e.message));
+  };
+  const pickTemplate = async (id) => {
+    setError('');
+    if (!id) return setTemplate('');
+    try {
+      const t = await api(`/admin/templates/${id}`);
+      setTitle(t.title.slice(0, 100));
+      setKind(t.kind);
+      if (t.kind === 'hackathon') setCriteria(t.criteria);
+      setMax(t.max_voters ?? '');
+      setTemplate(id);
+    } catch (err) {
+      setError(err.message);
+    }
   };
   const logout = async () => {
     await api('/admin/logout', { method: 'POST' });
@@ -47,6 +69,13 @@ export default function Rooms() {
       {error && <p className="error" role="alert">{error}</p>}
 
       <form onSubmit={create} className="inline-form">
+        <label>
+          Şablon
+          <select value={template} onChange={(e) => pickTemplate(e.target.value)}>
+            <option value="">Boş</option>
+            {templates?.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+          </select>
+        </label>
         <label className="grow">
           Yeni oda adı
           <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={100} />
@@ -57,7 +86,8 @@ export default function Rooms() {
         </label>
         <label>
           Oda tipi
-          <select value={kind} onChange={(e) => setKind(e.target.value)}>
+          {/* şablon seçiliyken sabit: şablonun soruları tipe uymalı */}
+          <select value={kind} disabled={!!template} onChange={(e) => setKind(e.target.value)}>
             <option value="classic">Klasik</option>
             <option value="hackathon">Hackathon</option>
           </select>
@@ -76,6 +106,21 @@ export default function Rooms() {
               <span className="go" aria-hidden="true">→</span>
             </Link>
             <button className="btn ghost danger" onClick={() => remove(r)}>Sil</button>
+          </li>
+        ))}
+      </ul>
+
+      <h2>Şablonlar</h2>
+      {templates?.length === 0 && <p className="muted">Henüz şablon yok. Oda sayfasında “Şablon olarak kaydet” ile ekle.</p>}
+      <ul className="room-list">
+        {templates?.map((t, i) => (
+          <li key={t.id} style={{ '--c': swatch(i), '--i': i }}>
+            <div className="grow">
+              <strong>{t.title}</strong>
+              <span className="muted">{t.kind === 'hackathon' ? 'Hackathon' : 'Klasik'}, {t.polls} {t.kind === 'hackathon' ? 'takım' : 'soru'}</span>
+            </div>
+            <Link className="btn ghost" to={`/admin/templates/${t.id}`}>Düzenle</Link>
+            <button className="btn ghost danger" onClick={() => removeTemplate(t)}>Sil</button>
           </li>
         ))}
       </ul>

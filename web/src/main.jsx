@@ -10,6 +10,7 @@ import Login from './admin/Login.jsx';
 import Rooms from './admin/Rooms.jsx';
 import AdminRoom from './admin/Room.jsx';
 import Projector from './admin/Projector.jsx';
+import Template from './admin/Template.jsx';
 
 function Shell() {
   const loc = useLocation();
@@ -26,6 +27,7 @@ function Shell() {
           <Route path="/admin" element={<Rooms />} />
           <Route path="/admin/rooms/:id" element={<AdminRoom />} />
           <Route path="/admin/rooms/:id/projector" element={<Projector />} />
+          <Route path="/admin/templates/:id" element={<Template />} />
           <Route path="*" element={<Home />} />
         </Routes>
       </div>
