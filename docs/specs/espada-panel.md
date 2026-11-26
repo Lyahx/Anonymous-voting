@@ -71,3 +71,37 @@ IP'den konum bulma, statik sayfa ziyaretleri, oy kayıtları.
 - [ ] Engellenen IP odaya giremiyor (403), engel kaldırılınca giriyor. `/espada` engelden muaf.
 - [ ] "Filtredekileri sil" ve "Tümünü sil" çalışıyor. 30 günden eski kayıt otomatik siliniyor.
 - [ ] `ESPADA_PASSWORD` yokken `/espada` kapalı, `npm test` geçiyor.
+
+---
+
+# Ek: IP kartları + oy katılım özeti (onaylandı)
+
+## Nasıl çalışır
+1. `join_new` / `join_back` anında token ile IP eşleşmesi `voter_ips(room_id, token_hash, ip, at)` tablosuna yazılır (PK: room_id, token_hash, ip; oda silinince CASCADE). Oy anında hiçbir şey yazılmaz. Katılım `receipts`'ten okunur (saatsiz).
+2. Panelde tablo yerine IP kartları (son görülen üstte, sayfa başına 100, "Daha fazla"):
+   - IP, "Engelli" etiketi, Engelle/Kaldır
+   - cihaz etiketleri ("Mobil · Safari"), ilk/son görülme, olay sayısı
+   - Odalar: oda kodu + adı; o IP'den gelen her token #1, #2… olarak: "Puan verdi: A, B · Vermedi: C". "Vermedi" = odanın hiç açılmış (draft olmayan) sorularından oy verilmeyenler. Listeler soru sırasına (position) göre; token sırası rastgele değil, ilk görülme sırası.
+   - "Olayları göster": o IP'nin log satırları, yeniden eskiye.
+3. Filtreler ve özet kartları kalır, kartları da filtreler.
+
+## Gizli oy
+- Kartta oyun zamanı, içeriği, token ya da hash yok. Puan verenlerin sırası gösterilmez.
+- Oy isteği hâlâ hiçbir log satırı üretmez (mevcut test korunur).
+
+## Silme
+- `voter_ips` 30 günden eski satırlar otomatik silinir.
+- "Tümünü sil" `voter_ips`'i de boşaltır; "Filtredekileri sil" yalnız `logs`.
+
+## API
+- `GET /api/espada/people?<log filtreleri>&before=<ms>` → `{people: [{ip, first, last, events, devices: [label], banned, rooms: [{code, title, tokens: [{n, voted: [question], missed: [question]}]}]}], next: <ms|null>}`. Kişi listesi filtreye uyan log satırlarından IP bazında gruplanır, `last` azalan; `before` = önceki sayfanın son `last` değeri.
+
+## Varsayımlar
+- Bu değişiklikten önce katılanların IP eşleşmesi olmadığı için katılımları boş görünür.
+
+## Bitti sayılması için
+- [ ] Puan verince o IP'nin kartında "Puan verdi: <takım>" görünüyor; saat ya da puan yok.
+- [ ] Aynı IP'den iki tarayıcı #1 ve #2 olarak ayrı.
+- [ ] "Olayları göster" o IP'nin kayıtlarını açıyor.
+- [ ] Oy verme log satırı üretmiyor (test).
+- [ ] "Tümünü sil" eşleşmeleri de siliyor.
