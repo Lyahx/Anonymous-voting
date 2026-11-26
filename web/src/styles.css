@@ -408,3 +408,23 @@ input:focus-visible + .tick { outline: 2px solid var(--stamp); outline-offset: 3
   .paper.drop { animation: none; opacity: 0; transition: opacity 150ms; }
   .btn::before, .mark::before, .r-fill { transition: none; }
 }
+
+/* --- hackathon admin --- */
+.inline-form { flex-wrap: wrap; }
+.criteria { flex-basis: 100%; display: grid; gap: 10px; justify-items: start; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px 14px; margin: 0; }
+.criteria legend { color: var(--muted); padding: 0 6px; }
+.criteria-row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; width: 100%; }
+.criteria-row .grow { flex: 1 1 160px; }
+.criteria-row label:not(.grow) { flex: 0 1 84px; min-width: 0; }
+@media (max-width: 720px) {
+  .criteria-row .grow { flex-basis: 100%; }
+  .criteria-row label:not(.grow) { flex: 1 1 0; }
+}
+.room-list a strong .chip { font: 500 0.8rem var(--sans); vertical-align: middle; }
+.scores { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; }
+.scores dt { color: var(--muted); font-size: 0.9rem; }
+.scores dd { margin: 0; font: 700 1.3rem var(--sans); font-variant-numeric: tabular-nums; }
+.scores div:last-child dd { color: var(--c); }
+.ranking { list-style: none; margin: 0; padding: 0; }
+.ranking li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.ranking b { font-variant-numeric: tabular-nums; }
