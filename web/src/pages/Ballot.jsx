@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, TYPES } from '../api.js';
+import { api } from '../api.js';
 import { swatch } from '../fx.jsx';
 
 const HINTS = {
@@ -7,7 +7,6 @@ const HINTS = {
   multi: (p) => `En fazla ${p.max_n} seçenek işaretle.`,
   rating: (p) => `1 ile ${p.max_n} arasında bir puan ver.`,
   ranked: () => 'Tercih sırana diz: en üstteki en çok istediğin.',
-  team: () => 'Her kritere bir puan ver. Gönderdikten sonra değiştiremezsin.',
 };
 
 const initial = (p) =>
@@ -49,12 +48,8 @@ export default function Ballot({ poll, token, onCast }) {
   return (
     <form className="box" onSubmit={submit}>
       <div className={`paper${casting ? ' drop' : ''}`}>
-        <div className="stub">
-          <span>Oy pusulası</span>
-          <span>{TYPES[poll.type]}</span>
-        </div>
         <h1 className="question">{poll.question}</h1>
-        <p className="hint" id="hint">{HINTS[poll.type](poll)}</p>
+        {HINTS[poll.type] && <p className="hint" id="hint">{HINTS[poll.type](poll)}</p>}
 
         {poll.type === 'single' && (
           <fieldset aria-describedby="hint">
@@ -112,12 +107,14 @@ export default function Ballot({ poll, token, onCast }) {
           </ol>
         )}
 
-        {poll.type === 'team' && poll.criteria.map((c, ci) => {
+        {poll.type === 'team' && (
+        <div className={`crits n${Math.min(poll.criteria.length, 3)}`} style={{ '--n': Math.min(poll.criteria.length, 3) }}>
+        {poll.criteria.map((c, ci) => {
           const vals = steps(c);
           const label = `${c.name} (${num(c.min)}–${num(c.max)})`;
           const set = (x) => setValue((v) => v.with(ci, x));
           if (vals.length <= 11) return (
-            <fieldset key={ci} className="crit" aria-describedby="hint">
+            <fieldset key={ci} className="crit">
               <legend>{label}</legend>
               <div className="scale">
                 {vals.map((n, k) => (
@@ -137,10 +134,12 @@ export default function Ballot({ poll, token, onCast }) {
               <label htmlFor={`c${ci}`}>{label}</label>
               <output htmlFor={`c${ci}`} className={k < 0 ? 'unset' : ''}>{k < 0 ? 'Seç' : num(value[ci])}</output>
               <input id={`c${ci}`} type="range" min="0" max={vals.length - 1} value={k < 0 ? Math.floor((vals.length - 1) / 2) : k}
-                aria-valuetext={k < 0 ? 'Seçilmedi' : num(value[ci])} aria-describedby="hint" onChange={pick} onPointerUp={pick} />
+                aria-valuetext={k < 0 ? 'Seçilmedi' : num(value[ci])} onChange={pick} onPointerUp={pick} />
             </div>
           );
         })}
+        </div>
+        )}
 
         {error && <p className="paper-error" role="alert">{error}</p>}
         <button className="btn stamp" disabled={!ready(poll, value) || casting}>

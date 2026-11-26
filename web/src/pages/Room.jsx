@@ -62,7 +62,7 @@ export default function Room() {
   const hack = state.kind === 'hackathon';
   return (
     <main className="voter">
-      <p className="room-title">{title}</p>
+      {poll && !voted && <p className="room-title">{title}</p>}
       {error && <p className="notice error" role="alert">Bağlantı koptu. Yeniden bağlanılıyor…</p>}
 
       {poll && !voted && <Ballot key={poll.id} poll={poll} token={token.current} onCast={load} />}
