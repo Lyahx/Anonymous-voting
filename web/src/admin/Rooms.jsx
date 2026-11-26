@@ -13,6 +13,7 @@ export default function Rooms() {
   const [templates, setTemplates] = useState(null);
   const [template, setTemplate] = useState(''); // '' = Boş
   const [error, setError] = useState('');
+  const [using, setUsing] = useState(null); // çift tıkla iki oda açılmasın
   const navigate = useNavigate();
 
   const load = () => Promise.all([api('/admin/rooms'), api('/admin/templates')])
@@ -40,6 +41,21 @@ export default function Rooms() {
   const removeTemplate = (t) => {
     if (!confirm(`"${t.title}" şablonu kalıcı olarak silinsin mi?`)) return;
     api(`/admin/templates/${t.id}`, { method: 'DELETE' }).then(load, (e) => setError(e.message));
+  };
+  const useTemplate = async ({ id }) => {
+    setError('');
+    setUsing(id);
+    try {
+      const t = await api(`/admin/templates/${id}`);
+      const room = await api('/admin/rooms', { method: 'POST', body: {
+        title: t.title.replace(/ \(silindi\)$/, '').slice(0, 100),
+        kind: t.kind, criteria: t.criteria, max_voters: t.max_voters, template_id: id,
+      } });
+      navigate(`/admin/rooms/${room.id}`);
+    } catch (err) {
+      setError(err.message);
+      setUsing(null);
+    }
   };
   const pickTemplate = async (id) => {
     setError('');
@@ -119,6 +135,7 @@ export default function Rooms() {
               <strong>{t.title}</strong>
               <span className="muted">{t.kind === 'hackathon' ? 'Hackathon' : 'Klasik'}, {t.polls} {t.kind === 'hackathon' ? 'takım' : 'soru'}</span>
             </div>
+            <button className="btn" disabled={using != null} onClick={() => useTemplate(t)}>Kullan</button>
             <Link className="btn ghost" to={`/admin/templates/${t.id}`}>Düzenle</Link>
             <button className="btn ghost danger" onClick={() => removeTemplate(t)}>Sil</button>
           </li>
