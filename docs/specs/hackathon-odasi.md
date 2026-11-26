@@ -41,10 +41,10 @@ Kriter ağırlığı, kendi takımına oy engeli, puan değiştirme, sonuçları
 4. **Hackathon seçmen + projeksiyon**: takım puanlama pusulası, bekleme ekranı, projeksiyonda aktif takım.
 
 ## Bitti sayılması için
-- [ ] Admin, 3 kriterli (farklı aralıklı) hackathon odası oluşturabiliyor.
+- [x] Admin, 3 kriterli (farklı aralıklı) hackathon odası oluşturabiliyor.
 - [ ] Max 2 kişilik odaya 3. tarayıcı "Oda dolu" görüyor; ilk ikisi yenileyince giriyor.
 - [ ] "Sonraki takım" sırayla açıyor, öncekini kapatıyor; kapatılan takım tekrar açılabiliyor.
-- [ ] Seçmen tüm kriterleri doldurmadan gönderemiyor; aynı takıma ikinci kez puan veremiyor.
-- [ ] Admin panelinde takımlar 0–100 puana göre sıralı, kriter ortalamaları görünüyor; CSV'de aynısı.
-- [ ] Projeksiyon ve seçmen ekranında puan görünmüyor.
+- [x] Seçmen tüm kriterleri doldurmadan gönderemiyor; aynı takıma ikinci kez puan veremiyor.
+- [x] Admin panelinde takımlar 0–100 puana göre sıralı, kriter ortalamaları görünüyor; CSV'de aynısı.
+- [x] Projeksiyon ve seçmen ekranında puan görünmüyor.
 - [ ] Klasik odalar ve mevcut `data.db` bozulmadan çalışıyor, `npm test` geçiyor.
