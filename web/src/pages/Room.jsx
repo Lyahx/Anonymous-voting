@@ -57,6 +57,7 @@ export default function Room() {
   }
 
   const { poll, voted, closed, title } = state;
+  const hack = state.kind === 'hackathon';
   return (
     <main className="voter">
       <p className="room-title">{title}</p>
@@ -66,15 +67,15 @@ export default function Room() {
       {poll && voted && (
         <section className="notice done">
           <Seal />
-          <KineticText as="h1" text="Oyun alındı" />
-          <p>Birinci açıklanınca bu sayfada görünür.</p>
+          <KineticText as="h1" text={hack ? 'Puanın alındı' : 'Oyun alındı'} />
+          <p>{hack ? 'Sıradaki takımı bekle.' : 'Birinci açıklanınca bu sayfada görünür.'}</p>
         </section>
       )}
       {!poll && closed.length === 0 && (
         <section className="notice wait">
           <div className="radar" aria-hidden="true"><i /><i /><i /></div>
-          <KineticText as="h1" text="Açık soru yok" wave />
-          <p>Yönetici bir soru açtığında bu sayfa kendiliğinden değişir. Yenilemene gerek yok.</p>
+          <KineticText as="h1" text={hack ? 'Sıradaki takım bekleniyor' : 'Açık soru yok'} wave />
+          <p>{hack ? 'Yönetici sıradaki takımı' : 'Yönetici bir soru'} açtığında bu sayfa kendiliğinden değişir. Yenilemene gerek yok.</p>
         </section>
       )}
 

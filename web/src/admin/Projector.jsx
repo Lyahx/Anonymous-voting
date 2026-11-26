@@ -8,6 +8,7 @@ import { CodeTiles, KineticText, swatch } from '../fx.jsx';
 // Puan sorusunda "birinci" olmadığı için ortalama öne çıkar.
 function Podium({ poll: { type, status, result: { labels, values, average } } }) {
   const revealed = status === 'revealed';
+  if (type === 'team') return null; // takım puanı projeksiyona hiç çıkmaz
   if (type === 'rating') {
     return revealed && average != null && <p className="podium-avg">Ortalama {average.toFixed(1)}</p>;
   }
@@ -40,6 +41,7 @@ export default function Projector() {
   const open = polls.find((p) => p.status === 'open');
   const last = [...polls].reverse().find((p) => p.status === 'closed' || p.status === 'revealed');
   const shown = open ?? last;
+  const hack = room.kind === 'hackathon';
 
   return (
     <main className="projector">
@@ -55,12 +57,12 @@ export default function Projector() {
             <Podium poll={shown} />
             {shown.status !== 'revealed' && (
               <p className="muted">
-                {open ? `${shown.result.total} / ${voters} katılımcı oy verdi` : 'Oylama bitti'}
+                {open ? `${shown.result.total} / ${voters} katılımcı ${hack ? 'puan' : 'oy'} verdi` : 'Oylama bitti'}
               </p>
             )}
           </>
         ) : (
-          <h1>{voters} katılımcı bağlandı. Oylama başlamak üzere.</h1>
+          <h1>{voters} katılımcı bağlandı. {hack ? 'Sıradaki takım bekleniyor.' : 'Oylama başlamak üzere.'}</h1>
         )}
       </section>
     </main>
