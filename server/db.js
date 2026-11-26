@@ -26,6 +26,12 @@ CREATE TABLE IF NOT EXISTS ballots(
   payload TEXT NOT NULL) WITHOUT ROWID;
 `);
 
+// rooms'a sonradan eklenen kolonlar: eski data.db'lerde eksikse eklenir, tekrar çalıştırılabilir.
+const roomCols = db.prepare('PRAGMA table_info(rooms)').all().map((c) => c.name);
+for (const [name, ddl] of [['max_voters', 'INTEGER']]) { // NULL = sınırsız
+  if (!roomCols.includes(name)) db.exec(`ALTER TABLE rooms ADD COLUMN ${name} ${ddl}`);
+}
+
 export function tx(fn) {
   db.exec('BEGIN');
   try {

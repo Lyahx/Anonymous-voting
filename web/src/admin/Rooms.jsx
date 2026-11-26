@@ -6,6 +6,7 @@ import { KineticText, swatch } from '../fx.jsx';
 export default function Rooms() {
   const [rooms, setRooms] = useState(null);
   const [title, setTitle] = useState('');
+  const [max, setMax] = useState('');
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
@@ -15,7 +16,7 @@ export default function Rooms() {
   const create = async (e) => {
     e.preventDefault();
     try {
-      const room = await api('/admin/rooms', { method: 'POST', body: { title } });
+      const room = await api('/admin/rooms', { method: 'POST', body: { title, max_voters: max ? Number(max) : null } });
       navigate(`/admin/rooms/${room.id}`);
     } catch (err) {
       setError(err.message);
@@ -44,6 +45,10 @@ export default function Rooms() {
           Yeni oda adı
           <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={100} />
         </label>
+        <label>
+          Max katılımcı (boş = sınırsız)
+          <input type="number" min={1} max={10000} value={max} onChange={(e) => setMax(e.target.value)} />
+        </label>
         <button className="btn" disabled={!title.trim()}>Oda oluştur</button>
       </form>
 
@@ -53,7 +58,7 @@ export default function Rooms() {
           <li key={r.id} style={{ '--c': swatch(i), '--i': i }}>
             <Link to={`/admin/rooms/${r.id}`} className="grow">
               <strong>{r.title}</strong>
-              <span className="muted">Kod {r.code}, {r.polls} soru, {r.voters} katılımcı</span>
+              <span className="muted">Kod {r.code}, {r.polls} soru, {r.voters}{r.max_voters ? ` / ${r.max_voters}` : ''} katılımcı</span>
               <span className="go" aria-hidden="true">→</span>
             </Link>
             <button className="btn ghost danger" onClick={() => remove(r)}>Sil</button>

@@ -68,12 +68,14 @@ const notify = (roomId, voters) => {
 // --- seçmen ---
 const roomByCode = (code) => db.prepare('SELECT * FROM rooms WHERE code = ?').get(String(code).toUpperCase());
 const isVoter = (roomId, th) => !!db.prepare('SELECT 1 FROM voters WHERE room_id = ? AND token_hash = ?').get(roomId, th);
+const voterCount = (roomId) => db.prepare('SELECT COUNT(*) AS n FROM voters WHERE room_id = ?').get(roomId).n;
 
 app.post('/api/rooms/:code/join', limit('join', 120), (req, res) => {
   const room = roomByCode(req.params.code);
   if (!room) return bad(res, 'Bu kodla bir oda bulunamadı. Kodu kontrol et.', 404);
   let token = req.get('x-token');
   if (!token || !isVoter(room.id, hash(token))) {
+    if (room.max_voters && voterCount(room.id) >= room.max_voters) return bad(res, 'Oda dolu.', 409);
     token = randomBytes(16).toString('hex');
     db.prepare('INSERT INTO voters(room_id, token_hash) VALUES (?, ?)').run(room.id, hash(token));
     notify(room.id, false);
@@ -144,20 +146,26 @@ app.use('/api/admin', (req, res, next) => (isAdmin(req) ? next() : bad(res, 'Gir
 
 app.get('/api/admin/rooms', (req, res) => {
   res.json(db.prepare(`
-    SELECT r.id, r.code, r.title,
+    SELECT r.id, r.code, r.title, r.max_voters,
       (SELECT COUNT(*) FROM voters v WHERE v.room_id = r.id) AS voters,
       (SELECT COUNT(*) FROM polls p WHERE p.room_id = r.id) AS polls
     FROM rooms r ORDER BY r.id DESC`).all());
 });
 
+// null = sınırsız, undefined = geçersiz
+const maxVoters = (v) => (v == null || v === '' ? null : Number.isInteger(v) && v >= 1 && v <= 10000 ? v : undefined);
+const BAD_MAX = 'Max katılımcı boş ya da 1-10000 arası tam sayı olmalı.';
+
 app.post('/api/admin/rooms', (req, res) => {
   const title = String(req.body?.title ?? '').trim();
   if (!title || title.length > 100) return bad(res, 'Oda adı 1-100 karakter olmalı.');
+  const max_voters = maxVoters(req.body?.max_voters);
+  if (max_voters === undefined) return bad(res, BAD_MAX);
   for (let i = 0; i < 5; i++) {
     const code = Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join('');
     try {
-      const { lastInsertRowid } = db.prepare('INSERT INTO rooms(code, title) VALUES (?, ?)').run(code, title);
-      return res.status(201).json({ id: Number(lastInsertRowid), code, title });
+      const { lastInsertRowid } = db.prepare('INSERT INTO rooms(code, title, max_voters) VALUES (?, ?, ?)').run(code, title, max_voters);
+      return res.status(201).json({ id: Number(lastInsertRowid), code, title, max_voters });
     } catch (e) {
       if (!/UNIQUE/i.test(e.message)) throw e;
     }
@@ -178,9 +186,19 @@ app.get('/api/admin/rooms/:id', (req, res) => {
   res.json({
     room,
     publicUrl: PUBLIC_URL,
-    voters: db.prepare('SELECT COUNT(*) AS n FROM voters WHERE room_id = ?').get(room.id).n,
+    voters: voterCount(room.id),
     polls: pollsOf(room.id).map((p) => ({ ...p, result: result(p) })),
   });
+});
+
+app.patch('/api/admin/rooms/:id', (req, res) => {
+  const room = roomById(req.params.id);
+  if (!room) return bad(res, 'Oda bulunamadı.', 404);
+  const max_voters = maxVoters(req.body?.max_voters);
+  if (max_voters === undefined) return bad(res, BAD_MAX);
+  db.prepare('UPDATE rooms SET max_voters = ? WHERE id = ?').run(max_voters, room.id);
+  notify(room.id, false);
+  res.sendStatus(204);
 });
 
 app.get('/api/admin/rooms/:id/events', (req, res) => {

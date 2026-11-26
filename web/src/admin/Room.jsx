@@ -21,6 +21,11 @@ export default function AdminRoom() {
 
   const run = (p) => p.then(load).catch((e) => setError(e.message));
   const setStatus = (poll, status) => run(api(`/admin/polls/${poll.id}/status`, { method: 'POST', body: { status } }));
+  const setMax = (e) => {
+    e.preventDefault();
+    const v = new FormData(e.target).get('max');
+    run(api(`/admin/rooms/${id}`, { method: 'PATCH', body: { max_voters: v ? Number(v) : null } }));
+  };
   const remove = (poll) => {
     if (confirm(`"${poll.question}" sorusu ve oyları silinsin mi?`)) run(api(`/admin/polls/${poll.id}`, { method: 'DELETE' }));
   };
@@ -65,7 +70,15 @@ export default function AdminRoom() {
           <p className="muted">Katılım adresi</p>
           <p className="join-url">{joinUrl}</p>
           <p className="code-row">Oda kodu <CodeTiles code={room.code} className="sm" /></p>
-          <p>{voters} katılımcı bağlandı.</p>
+          <p>{voters}{room.max_voters ? ` / ${room.max_voters}` : ''} katılımcı bağlandı.</p>
+          <form onSubmit={setMax} className="inline-form">
+            <label>
+              Max katılımcı (boş = sınırsız)
+              {/* key: kayıttan sonra sunucudaki değerle yeniden başlasın */}
+              <input name="max" type="number" min={1} max={10000} defaultValue={room.max_voters ?? ''} key={room.max_voters} />
+            </label>
+            <button className="btn ghost">Kaydet</button>
+          </form>
         </div>
       </section>
       {local && (
