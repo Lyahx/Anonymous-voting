@@ -13,6 +13,11 @@ const group = (kind) => ({ join: 'join', admin: 'admin' })[kind.split('_')[0]] |
 const time = (at) => new Date(at).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'medium' });
 const detail = (d) => !d ? '' : d.method ? `${d.method} ${d.path}${d.status ? ` → ${d.status}` : ''}`
   : Object.entries(d).map(([k, v]) => `${k}: ${v}`).join(', ');
+// "#1 Puan verdi: A, B · Vermedi: C" (listeler soru sırasında, saat yok)
+const participation = (kind, t) => [
+  t.voted.length && `${kind === 'hackathon' ? 'Puan' : 'Oy'} verdi: ${t.voted.join(', ')}`,
+  t.missed.length && `Vermedi: ${t.missed.join(', ')}`,
+].filter(Boolean).join(' · ') || 'Açılmış soru yok';
 
 // datetime-local → ms; "to" seçilen dakikanın sonuna kadar kapsar.
 function query(f, extra = {}) {
@@ -25,8 +30,9 @@ export default function Espada() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [filters, setFilters] = useState(EMPTY);
-  const [logs, setLogs] = useState([]);
+  const [people, setPeople] = useState([]);
   const [next, setNext] = useState(null);
+  const [events, setEvents] = useState({}); // ip → açılmış log satırları
   const [summary, setSummary] = useState(null);
   const [bans, setBans] = useState([]);
   const [banIp, setBanIp] = useState('');
@@ -45,10 +51,11 @@ export default function Espada() {
     if (!authed) return;
     let stale = false; // filtreye hızlı yazarken eski yanıt yenisini ezmesin
     setError('');
-    Promise.all([api(`/espada/logs?${qs}`), api(`/espada/summary?${qs}`), api('/espada/bans')]).then(([l, s, b]) => {
+    Promise.all([api(`/espada/people?${qs}`), api(`/espada/summary?${qs}`), api('/espada/bans')]).then(([p, s, b]) => {
       if (stale) return;
-      setLogs(l.logs);
-      setNext(l.next);
+      setPeople(p.people);
+      setNext(p.next);
+      setEvents({});
       setSummary(s);
       setBans(b);
     }, (e) => !stale && fail(e));
@@ -67,8 +74,13 @@ export default function Espada() {
     }
   };
   const logout = () => api('/espada/logout', { method: 'POST' }).then(() => setStatus({ enabled: true, authed: false }), fail);
-  const more = () => api(`/espada/logs?${query(filters, { before: next })}`)
-    .then((l) => { setLogs((x) => [...x, ...l.logs]); setNext(l.next); }, fail);
+  const more = () => api(`/espada/people?${query(filters, { before: next })}`)
+    .then((p) => { setPeople((x) => [...x, ...p.people]); setNext(p.next); }, fail);
+  // ip filtresi "içinde geçen" olduğu için tam eşleşme burada süzülür.
+  const toggleEvents = (ip) => events[ip]
+    ? setEvents(({ [ip]: _, ...rest }) => rest)
+    : api(`/espada/logs?${query(filters, { ip })}`)
+      .then((l) => setEvents((e) => ({ ...e, [ip]: l.logs.filter((x) => x.ip === ip) })), fail);
   const set = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value }));
   const pickIp = (ip) => setFilters((f) => ({ ...f, ip }));
 
@@ -162,27 +174,44 @@ export default function Espada() {
         </div>
       )}
 
-      <div className="scroll">
-        <table>
-          <thead>
-            <tr><th>Zaman</th><th>Olay</th><th>IP</th><th>Cihaz</th><th>Oda</th><th>Ayrıntı</th><th /></tr>
-          </thead>
-          <tbody>
-            {logs.map((l) => (
-              <tr key={l.id}>
-                <td>{time(l.at)}</td>
-                <td><span className={`k ${group(l.kind)}`}>{KINDS[l.kind] || l.kind}</span></td>
-                <td>{l.ip && <button className="link" onClick={() => pickIp(l.ip)}>{l.ip}</button>}</td>
-                <td className="ua" title={l.ua || ''}>{l.ua}</td>
-                <td>{l.room_code}</td>
-                <td>{detail(l.detail)}</td>
-                <td>{l.ip && <button className="btn ghost danger sm" onClick={() => banRow(l.ip)}>Engelle</button>}</td>
-              </tr>
+      <ul className="people">
+        {people.map((p) => (
+          <li key={p.ip} className="person">
+            <div className="head">
+              <code className="ip">{p.ip}</code>
+              {p.banned && <span className="k sec">Engelli</span>}
+              {p.banned
+                ? <button className="btn ghost sm" onClick={() => unban(p.ip)}>Kaldır</button>
+                : <button className="btn ghost danger sm" onClick={() => banRow(p.ip)}>Engelle</button>}
+            </div>
+            <p className="muted">{p.devices.join(' / ')}</p>
+            <p className="muted">İlk: {time(p.first)} · Son: {time(p.last)} · {p.events} olay</p>
+            {p.rooms.length === 0 ? <p className="muted">Katılım bilgisi yok</p> : p.rooms.map((r) => (
+              <div key={r.code} className="room">
+                <b>{r.code} · {r.title}</b>
+                <ul>{r.tokens.map((t) => <li key={t.n}>#{t.n} {participation(r.kind, t)}</li>)}</ul>
+              </div>
             ))}
-          </tbody>
-        </table>
-      </div>
-      {logs.length === 0 && <p className="muted">Kayıt yok.</p>}
+            <button className="link" onClick={() => toggleEvents(p.ip)}>
+              {events[p.ip] ? 'Olayları gizle' : 'Olayları göster'}
+            </button>
+            {events[p.ip] && (
+              <ul className="events">
+                {events[p.ip].length === 0 && <li className="muted">Kayıt yok.</li>}
+                {events[p.ip].map((l) => (
+                  <li key={l.id}>
+                    <span>{time(l.at)}</span>
+                    <span className={`k ${group(l.kind)}`}>{KINDS[l.kind] || l.kind}</span>
+                    {l.room_code && <span>{l.room_code}</span>}
+                    <span className="muted">{detail(l.detail)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+      {people.length === 0 && <p className="muted">Kayıt yok.</p>}
       <div className="actions">
         {next != null && <button className="btn ghost" onClick={more}>Daha fazla</button>}
         {/* filtre yokken bu düğme "tümünü sil" olurdu */}
