@@ -20,9 +20,11 @@ export async function api(path, { method = 'GET', body, token } = {}) {
 }
 
 // SSE sinyali (ve her yeniden bağlanma) gelince `load` çağrılır; `load` yalnız deps değişince yenilenir.
+// url boşken yalnız `load` çalışır, bağlantı açılmaz.
 export function useLive(url, load, deps) {
   useEffect(() => {
     load();
+    if (!url) return;
     const es = new EventSource(url);
     es.onmessage = () => load();
     es.onopen = () => load();

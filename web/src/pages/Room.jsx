@@ -23,6 +23,7 @@ export default function Room() {
   const code = useParams().code.toUpperCase();
   const key = `token:${code}`;
   const token = useRef(null);
+  const [tok, setTok] = useState(null); // SSE URL'i için; join bitmeden bağlantı açılmaz
   const [state, setState] = useState(null);
   const [error, setError] = useState('');
 
@@ -32,6 +33,7 @@ export default function Room() {
         const j = await api(`/rooms/${code}/join`, { method: 'POST', token: store.get(key) });
         token.current = j.token;
         store.set(key, j.token);
+        setTok(j.token);
       }
       setState(await api(`/rooms/${code}/state`, { token: token.current }));
       setError('');
@@ -46,7 +48,7 @@ export default function Room() {
     }
   }, [code, key]);
 
-  useLive(`/api/rooms/${code}/events`, load, [code]);
+  useLive(tok && `/api/rooms/${code}/events?t=${tok}`, load, [code]);
 
   if (!state) {
     return (
@@ -56,7 +58,7 @@ export default function Room() {
     );
   }
 
-  const { poll, voted, closed, title } = state;
+  const { poll, voted, closed, title, phase } = state;
   const hack = state.kind === 'hackathon';
   return (
     <main className="voter">
@@ -71,11 +73,25 @@ export default function Room() {
           <p>{hack ? 'Sıradaki takımı bekle.' : 'Birinci açıklanınca bu sayfada görünür.'}</p>
         </section>
       )}
-      {!poll && closed.length === 0 && (
+      {!poll && phase === 'waiting' && (
+        <section className="notice wait">
+          <div className="radar" aria-hidden="true"><i /><i /><i /></div>
+          <KineticText as="h1" text="Oylama birazdan başlayacak" wave />
+          <p>Yönetici başlattığında bu sayfa kendiliğinden değişir. Yenilemene gerek yok.</p>
+        </section>
+      )}
+      {!poll && phase === 'running' && closed.length === 0 && (
         <section className="notice wait">
           <div className="radar" aria-hidden="true"><i /><i /><i /></div>
           <KineticText as="h1" text={hack ? 'Sıradaki takım bekleniyor' : 'Açık soru yok'} wave />
           <p>{hack ? 'Yönetici sıradaki takımı' : 'Yönetici bir soru'} açtığında bu sayfa kendiliğinden değişir. Yenilemene gerek yok.</p>
+        </section>
+      )}
+      {!poll && phase === 'ended' && (
+        <section className="notice done">
+          <Seal />
+          <KineticText as="h1" text="Oylama bitti" />
+          <p>Katıldığın için teşekkürler.</p>
         </section>
       )}
 
