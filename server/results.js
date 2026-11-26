@@ -58,3 +58,10 @@ export function tally({ type, options, max_n, criteria }, payloads) {
   }
   return { total, labels: options, values };
 }
+
+// Oda evresi: hiç soru açılmadıysa waiting, açık ve açılmamış soru kalmadıysa ended.
+export function phaseOf(polls) {
+  const has = (s) => polls.some((p) => p.status === s);
+  if (polls.every((p) => p.status === 'draft')) return 'waiting';
+  return has('open') || has('draft') ? 'running' : 'ended';
+}

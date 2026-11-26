@@ -1,7 +1,7 @@
 // DB_FILE=:memory: ile çalışır (npm test).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validate, tally, podium, validCriteria } from './results.js';
+import { validate, tally, podium, validCriteria, phaseOf } from './results.js';
 import { db, castVote, result, toPoll } from './db.js';
 
 const opts = ['A', 'B', 'C'];
@@ -101,4 +101,14 @@ test('validCriteria: normalize ve red', () => {
     [{ name: 'x', min: 0, max: 5, step: 2 }], [{ name: 'x', min: 0, max: 101, step: 1 }],
     [{ name: 'x', min: '1', max: 5, step: 1 }], [{ name: 'x', min: 1, max: Infinity, step: 1 }], [null],
   ]) assert.equal(validCriteria(bad), null, JSON.stringify(bad));
+});
+
+test('phaseOf: waiting, running, ended', () => {
+  const ps = (...s) => s.map((status) => ({ status }));
+  assert.equal(phaseOf([]), 'waiting');
+  assert.equal(phaseOf(ps('draft', 'draft')), 'waiting');
+  assert.equal(phaseOf(ps('closed', 'open', 'draft')), 'running');
+  assert.equal(phaseOf(ps('closed', 'draft')), 'running');
+  assert.equal(phaseOf(ps('open')), 'running');
+  assert.equal(phaseOf(ps('closed', 'revealed')), 'ended');
 });

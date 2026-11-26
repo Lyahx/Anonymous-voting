@@ -3,7 +3,7 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { db, tx, toPoll, pollsOf, result, castVote } from './db.js';
-import { validate, podium, validCriteria } from './results.js';
+import { validate, podium, validCriteria, phaseOf } from './results.js';
 
 const PORT = process.env.PORT || 3001;
 const PASSWORD = process.env.ADMIN_PASSWORD;
@@ -69,6 +69,8 @@ const notify = (roomId, voters) => {
 const roomByCode = (code) => db.prepare('SELECT * FROM rooms WHERE code = ?').get(String(code).toUpperCase());
 const isVoter = (roomId, th) => !!db.prepare('SELECT 1 FROM voters WHERE room_id = ? AND token_hash = ?').get(roomId, th);
 const voterCount = (roomId) => db.prepare('SELECT COUNT(*) AS n FROM voters WHERE room_id = ?').get(roomId).n;
+const online = new Map(); // roomId -> Map<tokenHash, bağlantı sayısı>
+const onlineCount = (roomId) => online.get(roomId)?.size || 0;
 
 app.post('/api/rooms/:code/join', limit('join', 120), (req, res) => {
   const room = roomByCode(req.params.code);
@@ -93,6 +95,7 @@ app.get('/api/rooms/:code/state', (req, res) => {
   res.json({
     title: room.title,
     kind: room.kind,
+    phase: phaseOf(polls),
     poll: open && { id: open.id, type: open.type, question: open.question, options: open.options, max_n: open.max_n, criteria: open.criteria },
     voted: open ? !!db.prepare('SELECT 1 FROM receipts WHERE poll_id = ? AND token_hash = ?').get(open.id, th) : false,
     // Yalnız yönetici "birinciyi göster" deyince ve sayısız: projeksiyondaki sürpriz telefondan bozulmasın.
@@ -105,6 +108,20 @@ app.get('/api/rooms/:code/events', (req, res) => {
   const room = roomByCode(req.params.code);
   if (!room) return res.sendStatus(404);
   subscribe(req, res, 'v:' + room.id);
+  const th = hash(req.query.t || '');
+  if (!isVoter(room.id, th)) return;
+  // Aynı token'la açılan sekmeler tek kişi sayılır: token başına bağlantı sayısı.
+  if (!online.has(room.id)) online.set(room.id, new Map());
+  const conns = online.get(room.id);
+  conns.set(th, (conns.get(th) || 0) + 1);
+  notify(room.id, false);
+  req.on('close', () => {
+    const n = conns.get(th) - 1;
+    if (n) conns.set(th, n);
+    else conns.delete(th);
+    if (!conns.size) online.delete(room.id);
+    notify(room.id, false);
+  });
 });
 
 app.post('/api/polls/:id/vote', limit('vote', 60), (req, res) => {
@@ -193,6 +210,7 @@ app.get('/api/admin/rooms/:id', (req, res) => {
     room: { ...room, criteria: JSON.parse(room.criteria) },
     publicUrl: PUBLIC_URL,
     voters: voterCount(room.id),
+    online: onlineCount(room.id),
     polls: pollsOf(room.id).map((p) => ({ ...p, result: result(p) })),
   });
 });
