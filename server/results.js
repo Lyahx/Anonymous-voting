@@ -18,6 +18,8 @@ export function validCriteria(list) {
 export const TYPES = { single: 'Tek seçim', multi: 'Çoklu seçim', rating: 'Puan', ranked: 'Sıralı seçim', team: 'Takım' };
 // null = sınırsız, undefined = geçersiz
 export const maxVoters = (v) => (v == null || v === '' ? null : int(v) && v >= 1 && v <= 10000 ? v : undefined);
+// Hackathon takımları hep Türkçe alfabetik sırada durur; sırası "Sonraki takım"ın açılış sırasıdır.
+export const byName = (a, b) => a.question.localeCompare(b.question, 'tr', { sensitivity: 'base' });
 export const BAD_MAX = 'Max katılımcı boş ya da 1-10000 arası tam sayı olmalı.';
 export const BAD_CRITERIA = '1-10 kriter gerekli: ad 1-50 karakter, min < max, adım > 0, aralık adıma tam bölünmeli (en fazla 100 adım).';
 
@@ -62,7 +64,7 @@ export function validSetup(body) {
     if (v.error) return { error: `${i + 1}. ${kind === 'hackathon' ? 'takım' : 'soru'}: ${v.error}` };
     polls.push(v);
   }
-  return { title, kind, criteria, max_voters, polls };
+  return { title, kind, criteria, max_voters, polls: kind === 'hackathon' ? polls.toSorted(byName) : polls };
 }
 
 export function validate({ type, options, max_n, criteria }, p) {

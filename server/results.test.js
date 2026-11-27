@@ -142,6 +142,11 @@ test('validSetup: kurulum doğrulama', () => {
   });
   const hack = validSetup({ title: 'H', kind: 'hackathon', criteria, max_voters: 30, polls: [{ type: 'team', question: 'T' }] });
   assert.deepEqual([hack.criteria, hack.max_voters, hack.polls[0].type], [criteria, 30, 'team']);
+  const names = ['Zeta', 'alfa', 'Çınar', 'Cem', 'İz', 'Işık'].map((question) => ({ type: 'team', question }));
+  assert.deepEqual(validSetup({ title: 'H', kind: 'hackathon', criteria, polls: names }).polls.map((p) => p.question),
+    ['alfa', 'Cem', 'Çınar', 'Işık', 'İz', 'Zeta']);
+  const q = (question) => ({ type: 'single', question, options: ['A', 'B'], max_n: 1 });
+  assert.deepEqual(validSetup({ title: 'K', polls: [q('B'), q('A')] }).polls.map((p) => p.question), ['B', 'A']); // klasik sıralanmaz
   assert.deepEqual(validSetup({ title: 'Boş', polls: [] }).polls, []); // 0 soru serbest, tip varsayılan classic
   const err = (b) => validSetup({ ...classic, ...b }).error;
   assert.equal(err({ title: 'x'.repeat(121) }), 'Ad 1-120 karakter olmalı.');

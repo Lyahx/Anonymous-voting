@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { db, tx, toPoll, pollsOf, result, castVote } from './db.js';
-import { validate, podium, validCriteria, phaseOf, TYPES, maxVoters, BAD_MAX, BAD_CRITERIA, validPoll, validSetup } from './results.js';
+import { validate, podium, validCriteria, phaseOf, TYPES, maxVoters, BAD_MAX, BAD_CRITERIA, validPoll, validSetup, byName } from './results.js';
 import { device, logFilter } from './espada.js';
 
 const PORT = process.env.PORT || 3001;
@@ -245,6 +245,11 @@ app.get('/api/admin/rooms', (req, res) => {
 
 const BAD_TITLE = 'Oda adı 1-100 karakter olmalı.';
 const insertPoll = db.prepare('INSERT INTO polls(room_id, type, question, options, max_n, position) VALUES (?, ?, ?, ?, ?, ?)');
+const sortTeams = (room) => {
+  if (room.kind !== 'hackathon') return;
+  const setPos = db.prepare('UPDATE polls SET position = ? WHERE id = ?');
+  db.prepare('SELECT id, question FROM polls WHERE room_id = ?').all(room.id).sort(byName).forEach((p, i) => setPos.run(i + 1, p.id));
+};
 
 app.post('/api/admin/rooms', (req, res) => {
   const title = String(req.body?.title ?? '').trim();
@@ -376,7 +381,10 @@ app.post('/api/admin/rooms/:id/polls', (req, res) => {
   const p = validPoll(room.kind, JSON.parse(room.criteria), req.body);
   if (p.error) return bad(res, p.error);
   const { n } = db.prepare('SELECT COALESCE(MAX(position), 0) + 1 AS n FROM polls WHERE room_id = ?').get(room.id);
-  insertPoll.run(room.id, p.type, p.question, JSON.stringify(p.options), p.max_n, n);
+  tx(() => {
+    insertPoll.run(room.id, p.type, p.question, JSON.stringify(p.options), p.max_n, n);
+    sortTeams(room);
+  });
   notify(room.id, true);
   res.sendStatus(204);
 });
@@ -426,6 +434,7 @@ app.patch('/api/admin/polls/:id', (req, res) => {
     if (db.prepare('SELECT 1 FROM ballots WHERE poll_id = ?').get(poll.id)) return false;
     db.prepare('UPDATE polls SET question = ?, options = ?, max_n = ? WHERE id = ?')
       .run(p.question, JSON.stringify(p.options), p.max_n, poll.id);
+    sortTeams(room);
     return true;
   });
   if (!ok) return bad(res, 'Bu soru oy aldı, düzenlenemez.', 409);

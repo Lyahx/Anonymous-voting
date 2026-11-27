@@ -5,6 +5,9 @@ import { KineticText, swatch } from '../fx.jsx';
 import PollForm from './PollForm.jsx';
 import CriteriaEditor, { CRITERION, toCriteria } from './CriteriaEditor.jsx';
 
+// Hackathon takımları Türkçe alfabetik (sunucudaki byName ile aynı).
+const sorted = (kind, polls) => (kind === 'hackathon' ? polls.toSorted((a, b) => a.question.localeCompare(b.question, 'tr', { sensitivity: 'base' })) : polls);
+
 // Düzenlemeler Kaydet'e kadar yalnız bu sayfada yaşar.
 export default function Template() {
   const { id } = useParams();
@@ -15,12 +18,13 @@ export default function Template() {
 
   useEffect(() => {
     api(`/admin/templates/${id}`).then((t) => setForm({
-      title: t.title, kind: t.kind, polls: t.polls, max: t.max_voters ?? '',
+      title: t.title, kind: t.kind, polls: sorted(t.kind, t.polls), max: t.max_voters ?? '',
       criteria: t.criteria.length ? t.criteria : [{ ...CRITERION }],
     })).catch((e) => setError(e.message));
   }, [id]);
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const setPolls = (polls) => set('polls', sorted(form.kind, polls));
   const save = async (e) => {
     e.preventDefault();
     setError(''); setNotice('');
@@ -76,7 +80,7 @@ export default function Template() {
         <article key={i} className="poll" style={{ '--c': swatch(i) }}>
           {edit === i
             ? <PollForm kind={form.kind} initial={p} submitLabel="Tamam" onCancel={() => setEdit(null)}
-                onSubmit={(body) => { set('polls', form.polls.map((q, j) => (j === i ? body : q))); setEdit(null); }} />
+                onSubmit={(body) => { setPolls(form.polls.map((q, j) => (j === i ? body : q))); setEdit(null); }} />
             : <header>
                 <div className="grow">
                   <h3>{p.question}</h3>
@@ -91,7 +95,7 @@ export default function Template() {
       ))}
 
       <h2>{hack ? 'Takım ekle' : 'Soru ekle'}</h2>
-      <PollForm kind={form.kind} submitLabel={hack ? 'Takımı ekle' : 'Soruyu ekle'} onSubmit={(body) => set('polls', [...form.polls, body])} />
+      <PollForm kind={form.kind} submitLabel={hack ? 'Takımı ekle' : 'Soruyu ekle'} onSubmit={(body) => setPolls([...form.polls, body])} />
     </main>
   );
 }
